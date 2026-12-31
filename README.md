@@ -88,7 +88,7 @@ gradle assembleDebug
 
 <br/>
 
-لیست داخلی ریزالورهای ایرانی از پروژه [findns](https://github.com/SamNet-dev/findns)
+لیست داخلی ۸٬۶۸۲ ریزالور ایرانی از لیست تعبیه‌شده پروژه [findns](https://github.com/SamNet-dev/findns)
 گرفته شده است (مجوز MIT، Copyright (c) 2026 SamNet Technologies)
 و چند ریزالور شناخته‌شده ایرانی به آن اضافه شده است.
 

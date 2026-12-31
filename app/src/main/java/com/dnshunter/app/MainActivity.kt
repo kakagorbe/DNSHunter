@@ -379,6 +379,16 @@ private fun DnsHunterApp() {
     }
 
     fun startScan() {
+        networkLabel = detectNetwork(context)
+        if (networkLabel == "بدون شبکه") {
+            Toast.makeText(context, "شبکه‌ای وصل نیست؛ اول اینترنت را وصل کن", Toast.LENGTH_SHORT)
+                .show()
+            return
+        }
+        if (resolverCount == 0) {
+            Toast.makeText(context, "فهرست ریزالورها خوانده نشد", Toast.LENGTH_SHORT).show()
+            return
+        }
         val myGeneration = ++generation
         scanning = true
         checked = 0
@@ -450,7 +460,7 @@ private fun DnsHunterApp() {
                     onCopyTop = {
                         copyText(
                             results.take(10).joinToString("\n") { it.ip },
-                            "۱۰ ریزالور اول کپی شد"
+                            "${fa(minOf(10, results.size))} ریزالور اول کپی شد"
                         )
                     },
                     onCopyAll = {
@@ -877,6 +887,13 @@ private fun SettingsScreen(
                     )
                 }
                 Spacer(modifier = Modifier.height(7.dp))
+                Text(
+                    "دامنه تونل در فاز بعدی روی اسکن اثر می‌گذارد.",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Muted
+                )
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     "لیست ریزالورها از پروژه findns (مجوز MIT) گرفته شده است.",
                     fontSize = 11.sp,
