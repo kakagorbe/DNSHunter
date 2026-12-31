@@ -103,9 +103,12 @@ object DnsScanner {
         context: Context,
         onProgress: (stage: Int, checked: Int, total: Int, healthy: Int) -> Unit,
         onFound: (ResolverResult) -> Unit,
-        onAlive: (ResolverResult) -> Unit = {}
+        onAlive: (ResolverResult) -> Unit = {},
+        /** اگر داده شود فقط همین آی‌پی‌ها اسکن می‌شوند (اسکن دوباره تاریخچه یا لیست واردشده). */
+        onlyIps: List<String>? = null
     ): ScanOutcome {
-        val resolvers = withContext(Dispatchers.IO) { loadResolvers(context) }
+        val resolvers = onlyIps?.filter { isValidIpv4(it) }?.distinct()
+            ?: withContext(Dispatchers.IO) { loadResolvers(context) }
         val total = resolvers.size
         val checked = AtomicInteger(0)
         val healthy = AtomicInteger(0)

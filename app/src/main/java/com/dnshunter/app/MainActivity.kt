@@ -1,12 +1,15 @@
 package com.dnshunter.app
 
 import android.content.Context
+import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,6 +30,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -206,6 +212,7 @@ private object Store {
     private const val PREFS = "dnshunter"
     private const val KEY_HISTORY = "history"
     private const val KEY_THEME = "theme_mode"
+    private const val KEY_CUSTOM = "custom_resolvers"
     private const val MAX_RECORDS = 30
 
     fun loadThemeMode(context: Context): Int =
@@ -214,6 +221,17 @@ private object Store {
     fun saveThemeMode(context: Context, mode: Int) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putInt(KEY_THEME, mode).apply()
+    }
+
+    fun loadCustomResolvers(context: Context): List<String> {
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_CUSTOM, null) ?: return emptyList()
+        return raw.lines().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    }
+
+    fun saveCustomResolvers(context: Context, ips: List<String>) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY_CUSTOM, ips.joinToString("\n")).apply()
     }
 
     fun loadHistory(context: Context): List<ScanRecord> {
@@ -549,9 +567,12 @@ private fun Header() {
 
 /** ردیف یک ریزالور: آی‌پی، پینگ و برچسب کیفیت یا «در حال تست». */
 @Composable
-private fun ResolverRow(result: ResolverResult, compact: Boolean = false) {
+private fun ResolverRow(result: ResolverResult, compact: Boolean = false, onClick: (() -> Unit)? = null) {
     val palette = LocalPalette.current
-    PanelCard(modifier = Modifier.fillMaxWidth()) {
+    PanelCard(
+        modifier = Modifier.fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -650,7 +671,24 @@ private fun DnsHunterApp(
     var networkLabel by remember { mutableStateOf(detectNetwork(context)) }
     var scanJob by remember { mutableStateOf<Job?>(null) }
     var generation by remember { mutableIntStateOf(0) }
-    val resolverCount = remember { DnsScanner.loadResolvers(context).size }
+    val defaultResolverCount = remember { DnsScanner.loadResolvers(context).size }
+    var customResolvers by remember { mutableStateOf(Store.loadCustomResolvers(context)) }
+    val resolverCount = if (customResolvers.isNotEmpty()) customResolvers.size else defaultResolverCount
+    var pendingExport by remember { mutableStateOf("") }
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(pendingExport.toByteArray(Charsets.UTF_8))
+                }
+                Toast.makeText(context, "فایل txt ذخیره شد", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(context, "ذخیره فایل نشد", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     // بافر زنده وسط اسکن؛ هر ۳۰۰ میلی‌ثانیه یکجا روی صفحه می‌نشیند تا رابط گیر نکند.
     val liveBuffer = remember { LinkedHashMap<String, ResolverResult>() }
@@ -684,14 +722,14 @@ private fun DnsHunterApp(
         scanning = false
     }
 
-    fun startScan() {
+    fun startScan(onlyIps: List<String>? = null) {
         networkLabel = detectNetwork(context)
         if (networkLabel == "بدون شبکه") {
             Toast.makeText(context, "شبکه‌ای وصل نیست؛ اول اینترنت را وصل کن", Toast.LENGTH_SHORT)
                 .show()
             return
         }
-        if (resolverCount == 0) {
+        if (resolverCount == 0 && onlyIps.isNullOrEmpty()) {
             Toast.makeText(context, "فهرست ریزالورها خوانده نشد", Toast.LENGTH_SHORT).show()
             return
         }
@@ -732,6 +770,7 @@ private fun DnsHunterApp(
                             liveDirty = true
                         }
                     },
+                    onlyIps = onlyIps ?: customResolvers.takeIf { it.isNotEmpty() },
                     onAlive = { result ->
                         if (myGeneration == generation) {
                             synchronized(liveLock) {
@@ -798,7 +837,14 @@ private fun DnsHunterApp(
                     healthyCount = healthyCount,
                     liveResults = liveResults,
                     lastRecord = history.firstOrNull(),
-                    onToggleScan = { if (scanning) stopScan() else startScan() }
+                    customCount = customResolvers.size,
+                    onToggleScan = { if (scanning) stopScan() else startScan() },
+                    onCopyIp = { ip -> copyText(ip, "کپی شد: $ip") },
+                    onQuickRescan = {
+                        history.firstOrNull()?.let { record ->
+                            startScan(record.results.take(100).map { it.ip })
+                        }
+                    }
                 )
                 1 -> ResultsScreen(
                     results = shownResults,
@@ -811,16 +857,20 @@ private fun DnsHunterApp(
                         viewingRecord = null
                         tab = 2
                     },
-                    onCopyTop = {
-                        copyText(
-                            shownResults.take(10).joinToString("\n") { it.ip },
-                            "${fa(minOf(10, shownResults.size))} ریزالور اول کپی شد"
-                        )
+                    onCopyIps = { ips, message ->
+                        copyText(ips.joinToString("\n"), message)
                     },
-                    onCopyAll = {
-                        copyText(
-                            shownResults.joinToString("\n") { it.ip },
-                            "همه ریزالورها کپی شد"
+                    onExportTxt = { ips ->
+                        pendingExport = ips.joinToString("\n")
+                        exportLauncher.launch("dnshunter-resolvers.txt")
+                    },
+                    onShareText = { ips ->
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, ips.joinToString("\n"))
+                        }
+                        context.startActivity(
+                            Intent.createChooser(intent, "اشتراک لیست ریزالورها")
                         )
                     }
                 )
@@ -835,6 +885,10 @@ private fun DnsHunterApp(
                         if (viewingRecord?.id == record.id) viewingRecord = null
                         Store.saveHistory(context, history)
                         Toast.makeText(context, "اسکن حذف شد", Toast.LENGTH_SHORT).show()
+                    },
+                    onRescan = { record ->
+                        startScan(record.results.map { it.ip })
+                        tab = 0
                     },
                     onClearAll = {
                         history = emptyList()
@@ -858,6 +912,35 @@ private fun DnsHunterApp(
                         }
                     },
                     resolverCount = resolverCount,
+                    customCount = customResolvers.size,
+                    onImportCustom = { text ->
+                        val ips = text.split(Regex("[\\s,;]+"))
+                            .map { it.trim() }
+                            .filter { ip ->
+                                val parts = ip.split(".")
+                                parts.size == 4 && parts.all { part ->
+                                    part.isNotEmpty() && part.all { it.isDigit() } &&
+                                        (part.toIntOrNull() ?: 256) in 0..255
+                                }
+                            }
+                            .distinct()
+                        if (ips.isEmpty()) {
+                            Toast.makeText(context, "آی‌پی درستی پیدا نشد", Toast.LENGTH_SHORT).show()
+                        } else {
+                            customResolvers = ips
+                            Store.saveCustomResolvers(context, ips)
+                            Toast.makeText(
+                                context,
+                                "${fa(ips.size)} ریزالور وارد شد؛ اسکن بعدی روی همین‌ها است",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    },
+                    onClearCustom = {
+                        customResolvers = emptyList()
+                        Store.saveCustomResolvers(context, emptyList())
+                        Toast.makeText(context, "لیست واردشده پاک شد", Toast.LENGTH_SHORT).show()
+                    },
                     themeMode = themeMode,
                     onThemeModeChange = onThemeModeChange
                 )
@@ -904,7 +987,10 @@ private fun ScanScreen(
     healthyCount: Int,
     liveResults: List<ResolverResult>,
     lastRecord: ScanRecord?,
-    onToggleScan: () -> Unit
+    customCount: Int,
+    onToggleScan: () -> Unit,
+    onCopyIp: (String) -> Unit,
+    onQuickRescan: () -> Unit
 ) {
     val palette = LocalPalette.current
     Column(modifier = Modifier.fillMaxSize()) {
@@ -1077,7 +1163,7 @@ private fun ScanScreen(
                     verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     items(liveResults, key = { it.ip }) { result ->
-                        ResolverRow(result, compact = true)
+                        ResolverRow(result, compact = true, onClick = { onCopyIp(result.ip) })
                     }
                 }
             }
@@ -1121,9 +1207,31 @@ private fun ScanScreen(
                 Spacer(modifier = Modifier.height(7.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     lastRecord.results.take(3).forEach { result ->
-                        ResolverRow(result, compact = true)
+                        ResolverRow(result, compact = true, onClick = { onCopyIp(result.ip) })
                     }
                 }
+                Spacer(modifier = Modifier.height(9.dp))
+            }
+            if (customCount > 0) {
+                PanelCard(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        "لیست واردشده خودت فعال است: ${fa(customCount)} ریزالور. از تنظیمات می‌توانی پاکش کنی.",
+                        fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                    )
+                }
+                Spacer(modifier = Modifier.height(9.dp))
+            }
+            if (lastRecord != null && lastRecord.results.isNotEmpty()) {
+                TactileButton(
+                    text = "اسکن دوباره بهترین‌های قبلی",
+                    background = palette.softBg,
+                    lip = palette.softBorder,
+                    textColor = palette.softText,
+                    onClick = onQuickRescan,
+                    modifier = Modifier.fillMaxWidth(),
+                    height = 44.dp, radius = 12.dp, fontSize = 13f,
+                    shadowDepth = 3.dp, pressDepth = 2.dp
+                )
                 Spacer(modifier = Modifier.height(9.dp))
             }
             TipsCard()
@@ -1139,10 +1247,26 @@ private fun ResultsScreen(
     hijackedCount: Int,
     viewingTitle: String?,
     onBackToHistory: () -> Unit,
-    onCopyTop: () -> Unit,
-    onCopyAll: () -> Unit
+    onCopyIps: (List<String>, String) -> Unit,
+    onExportTxt: (List<String>) -> Unit,
+    onShareText: (List<String>) -> Unit
 ) {
     val palette = LocalPalette.current
+    var pingLimit by remember { mutableIntStateOf(0) }
+    var qualityFilter by remember { mutableStateOf("همه") }
+    var sortByPing by remember { mutableStateOf(false) }
+    var search by remember { mutableStateOf("") }
+    val filtered = results
+        .filter { pingLimit == 0 || it.pingMs < pingLimit }
+        .filter { qualityFilter == "همه" || it.quality == qualityFilter }
+        .filter { search.isBlank() || it.ip.contains(search.trim()) }
+        .sortedWith(
+            if (sortByPing) {
+                compareBy<ResolverResult> { it.pingMs }.thenByDescending { it.score }
+            } else {
+                compareByDescending<ResolverResult> { it.score }.thenBy { it.pingMs }
+            }
+        )
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1182,6 +1306,85 @@ private fun ResultsScreen(
         }
         Spacer(modifier = Modifier.height(8.dp))
 
+        if (results.isNotEmpty()) {
+            // فیلتر پینگ
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(0 to "همه پینگ‌ها", 100 to "زیر ۱۰۰", 300 to "زیر ۳۰۰", 500 to "زیر ۵۰۰")
+                    .forEach { (limit, title) ->
+                        val active = pingLimit == limit
+                        TactileButton(
+                            text = title,
+                            background = if (active) PrimaryBg else palette.softBg,
+                            lip = if (active) PrimaryLip else palette.softBorder,
+                            textColor = if (active) Color.White else palette.softText,
+                            onClick = { pingLimit = limit },
+                            modifier = Modifier.width(104.dp),
+                            height = 44.dp, radius = 999.dp, fontSize = 13f,
+                            shadowDepth = 3.dp, pressDepth = 2.dp
+                        )
+                    }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            // فیلتر کیفیت و مرتب‌سازی
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf("همه", "عالی", "خوب", "متوسط").forEach { quality ->
+                    val active = qualityFilter == quality
+                    TactileButton(
+                        text = quality,
+                        background = if (active) PrimaryBg else palette.softBg,
+                        lip = if (active) PrimaryLip else palette.softBorder,
+                        textColor = if (active) Color.White else palette.softText,
+                        onClick = { qualityFilter = quality },
+                        modifier = Modifier.width(76.dp),
+                        height = 44.dp, radius = 999.dp, fontSize = 13f,
+                        shadowDepth = 3.dp, pressDepth = 2.dp
+                    )
+                }
+                TactileButton(
+                    text = if (sortByPing) "مرتب: پینگ" else "مرتب: امتیاز",
+                    background = palette.softBg,
+                    lip = palette.softBorder,
+                    textColor = palette.softText,
+                    onClick = { sortByPing = !sortByPing },
+                    modifier = Modifier.width(116.dp),
+                    height = 44.dp, radius = 999.dp, fontSize = 13f,
+                    shadowDepth = 3.dp, pressDepth = 2.dp
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    placeholder = { Text("جست‌وجوی آی‌پی…") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = palette.ink,
+                        unfocusedTextColor = palette.ink,
+                        focusedBorderColor = PrimaryBg,
+                        unfocusedBorderColor = palette.softBorder,
+                        focusedContainerColor = palette.card,
+                        unfocusedContainerColor = palette.card,
+                        cursorColor = PrimaryBg
+                    )
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                "${fa(filtered.size)} ریزالور با این فیلتر · روی هر ریزالور بزن تا آی‌پی‌اش کپی شود.",
+                fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
+            )
+            Spacer(modifier = Modifier.height(7.dp))
+        }
+
         if (results.isEmpty()) {
             PanelCard(modifier = Modifier.fillMaxWidth()) {
                 Text(
@@ -1199,40 +1402,80 @@ private fun ResultsScreen(
             TipsCard()
             Spacer(modifier = Modifier.weight(1f))
         } else {
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(7.dp)
-            ) {
-                items(results, key = { it.ip }) { result ->
-                    ResolverRow(result)
+            if (filtered.isEmpty()) {
+                PanelCard(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        "با این فیلتر چیزی پیدا نشد؛ فیلتر را کمتر کن.",
+                        fontSize = 13.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                    )
+                }
+                Spacer(modifier = Modifier.weight(1f))
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    items(filtered, key = { it.ip }) { result ->
+                        ResolverRow(result, onClick = {
+                            onCopyIps(listOf(result.ip), "کپی شد: ${result.ip}")
+                        })
+                    }
                 }
             }
             Spacer(modifier = Modifier.height(9.dp))
         }
 
         TactileButton(
-            text = "کپی بهترین‌ها",
+            text = "کپی بهترین‌ها (${fa(minOf(10, filtered.size))} تا)",
             background = PrimaryBg,
             lip = PrimaryLip,
-            onClick = onCopyTop,
+            onClick = {
+                onCopyIps(
+                    filtered.take(10).map { it.ip },
+                    "${fa(minOf(10, filtered.size))} ریزالور اول کپی شد"
+                )
+            },
             modifier = Modifier.fillMaxWidth(),
-            enabled = results.isNotEmpty()
+            enabled = filtered.isNotEmpty()
         )
         Spacer(modifier = Modifier.height(7.dp))
-        TactileButton(
-            text = "کپی همه",
-            background = palette.softBg,
-            lip = palette.softBorder,
-            textColor = palette.softText,
-            onClick = onCopyAll,
-            modifier = Modifier.fillMaxWidth(),
-            height = 44.dp,
-            radius = 12.dp,
-            fontSize = 13f,
-            shadowDepth = 3.dp,
-            pressDepth = 2.dp,
-            enabled = results.isNotEmpty()
-        )
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            TactileButton(
+                text = "کپی همه (${fa(filtered.size)})",
+                background = palette.softBg,
+                lip = palette.softBorder,
+                textColor = palette.softText,
+                onClick = {
+                    onCopyIps(filtered.map { it.ip }, "${fa(filtered.size)} ریزالور کپی شد")
+                },
+                modifier = Modifier.weight(1f),
+                height = 44.dp, radius = 12.dp, fontSize = 13f,
+                shadowDepth = 3.dp, pressDepth = 2.dp,
+                enabled = filtered.isNotEmpty()
+            )
+            TactileButton(
+                text = "خروجی txt",
+                background = palette.softBg,
+                lip = palette.softBorder,
+                textColor = palette.softText,
+                onClick = { onExportTxt(filtered.map { it.ip }) },
+                modifier = Modifier.weight(1f),
+                height = 44.dp, radius = 12.dp, fontSize = 13f,
+                shadowDepth = 3.dp, pressDepth = 2.dp,
+                enabled = filtered.isNotEmpty()
+            )
+            TactileButton(
+                text = "اشتراک",
+                background = palette.softBg,
+                lip = palette.softBorder,
+                textColor = palette.softText,
+                onClick = { onShareText(filtered.take(50).map { it.ip }) },
+                modifier = Modifier.weight(1f),
+                height = 44.dp, radius = 12.dp, fontSize = 13f,
+                shadowDepth = 3.dp, pressDepth = 2.dp,
+                enabled = filtered.isNotEmpty()
+            )
+        }
     }
 }
 
@@ -1241,9 +1484,11 @@ private fun HistoryScreen(
     history: List<ScanRecord>,
     onOpen: (ScanRecord) -> Unit,
     onDelete: (ScanRecord) -> Unit,
+    onRescan: (ScanRecord) -> Unit,
     onClearAll: () -> Unit
 ) {
     val palette = LocalPalette.current
+    var confirmClear by remember { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1253,12 +1498,19 @@ private fun HistoryScreen(
             Text("اسکن‌های قبلی", fontSize = 15.sp, fontWeight = FontWeight.Black, color = palette.ink)
             if (history.isNotEmpty()) {
                 TactileButton(
-                    text = "پاک کردن همه",
-                    background = palette.softBg,
-                    lip = palette.softBorder,
-                    textColor = palette.dangerText,
-                    onClick = onClearAll,
-                    modifier = Modifier.width(116.dp),
+                    text = if (confirmClear) "مطمئنی؟ پاک کن" else "پاک کردن همه",
+                    background = if (confirmClear) Color(0xFFDC2626) else palette.softBg,
+                    lip = if (confirmClear) Color(0xFF991B1B) else palette.softBorder,
+                    textColor = if (confirmClear) Color.White else palette.dangerText,
+                    onClick = {
+                        if (confirmClear) {
+                            confirmClear = false
+                            onClearAll()
+                        } else {
+                            confirmClear = true
+                        }
+                    },
+                    modifier = Modifier.width(132.dp),
                     height = 44.dp,
                     radius = 12.dp,
                     fontSize = 13f,
@@ -1395,19 +1647,28 @@ private fun HistoryScreen(
                                 )
                             }
                             Spacer(modifier = Modifier.height(7.dp))
-                            TactileButton(
-                                text = "حذف این اسکن",
-                                background = palette.softBg,
-                                lip = palette.softBorder,
-                                textColor = palette.dangerText,
-                                onClick = { onDelete(record) },
-                                modifier = Modifier.fillMaxWidth(),
-                                height = 44.dp,
-                                radius = 12.dp,
-                                fontSize = 13f,
-                                shadowDepth = 3.dp,
-                                pressDepth = 2.dp
-                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                TactileButton(
+                                    text = "اسکن دوباره همین‌ها",
+                                    background = SuccessBg,
+                                    lip = SuccessLip,
+                                    onClick = { onRescan(record) },
+                                    modifier = Modifier.weight(1.4f),
+                                    height = 44.dp, radius = 12.dp, fontSize = 13f,
+                                    shadowDepth = 3.dp, pressDepth = 2.dp,
+                                    enabled = record.results.isNotEmpty()
+                                )
+                                TactileButton(
+                                    text = "حذف",
+                                    background = palette.softBg,
+                                    lip = palette.softBorder,
+                                    textColor = palette.dangerText,
+                                    onClick = { onDelete(record) },
+                                    modifier = Modifier.weight(1f),
+                                    height = 44.dp, radius = 12.dp, fontSize = 13f,
+                                    shadowDepth = 3.dp, pressDepth = 2.dp
+                                )
+                            }
                         }
                     }
                 }
@@ -1422,11 +1683,14 @@ private fun SettingsScreen(
     onDomainChange: (String) -> Unit,
     onPaste: () -> Unit,
     resolverCount: Int,
+    customCount: Int,
+    onImportCustom: (String) -> Unit,
+    onClearCustom: () -> Unit,
     themeMode: Int,
     onThemeModeChange: (Int) -> Unit
 ) {
     val palette = LocalPalette.current
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Text("تنظیمات", fontSize = 15.sp, fontWeight = FontWeight.Black, color = palette.ink)
         Spacer(modifier = Modifier.height(8.dp))
 
@@ -1563,6 +1827,74 @@ private fun SettingsScreen(
                     fontWeight = FontWeight.Bold,
                     color = palette.muted
                 )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(9.dp))
+
+        PanelCard(modifier = Modifier.fillMaxWidth()) {
+            var importText by remember { mutableStateOf("") }
+            Column {
+                Text(
+                    "وارد کردن لیست ریزالور",
+                    fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = palette.ink
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    if (customCount > 0) {
+                        "الان لیست خودت فعال است: ${fa(customCount)} ریزالور."
+                    } else {
+                        "آی‌پی‌ها را از برنامه‌های دیگر کپی و اینجا بچسبان؛ اسکن بعدی فقط روی همان‌ها است."
+                    },
+                    fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    OutlinedTextField(
+                        value = importText,
+                        onValueChange = { importText = it },
+                        placeholder = { Text("1.1.1.1\n8.8.8.8") },
+                        modifier = Modifier.fillMaxWidth().height(84.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = palette.ink,
+                            unfocusedTextColor = palette.ink,
+                            focusedBorderColor = PrimaryBg,
+                            unfocusedBorderColor = palette.softBorder,
+                            focusedContainerColor = palette.card,
+                            unfocusedContainerColor = palette.card,
+                            cursorColor = PrimaryBg
+                        )
+                    )
+                }
+                Spacer(modifier = Modifier.height(7.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TactileButton(
+                        text = "وارد کردن",
+                        background = PrimaryBg,
+                        lip = PrimaryLip,
+                        onClick = {
+                            onImportCustom(importText)
+                            importText = ""
+                        },
+                        modifier = Modifier.weight(1f),
+                        height = 44.dp, radius = 12.dp, fontSize = 13f,
+                        shadowDepth = 3.dp, pressDepth = 2.dp,
+                        enabled = importText.isNotBlank()
+                    )
+                    if (customCount > 0) {
+                        TactileButton(
+                            text = "پاک کردن لیست من",
+                            background = palette.softBg,
+                            lip = palette.softBorder,
+                            textColor = palette.dangerText,
+                            onClick = onClearCustom,
+                            modifier = Modifier.weight(1f),
+                            height = 44.dp, radius = 12.dp, fontSize = 13f,
+                            shadowDepth = 3.dp, pressDepth = 2.dp
+                        )
+                    }
+                }
             }
         }
 
