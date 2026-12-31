@@ -32,7 +32,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -626,11 +628,24 @@ private fun PanelCard(
     }
 }
 
+/** فاصله امن بالای صفحه: زیر استاتوس‌بار و ناچ/حفره دوربین هر گوشی. */
+@Composable
+private fun topSafePadding(): Dp {
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val cutoutTop = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
+    return maxOf(statusTop, cutoutTop)
+}
+
 @Composable
 private fun Header() {
+    // پس‌زمینه تا لبه بالای صفحه می‌آید، ولی اسم و کره کامل زیر استاتوس‌بار
+    // می‌نشینند؛ پایین هدر هم گرد و قاب‌دار است تا از بدنه تمیز جدا شود.
+    val headerShape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .shadow(6.dp, headerShape)
+            .clip(headerShape)
             .background(
                 Brush.radialGradient(
                     colors = listOf(NavyLight, Navy, NavyDeep),
@@ -638,7 +653,9 @@ private fun Header() {
                     radius = 1100f
                 )
             )
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .border(1.dp, Color.White.copy(alpha = 0.10f), headerShape)
+            .padding(horizontal = 18.dp)
+            .padding(top = topSafePadding() + 14.dp, bottom = 18.dp)
     ) {
         Canvas(modifier = Modifier.matchParentSize()) {
             val step = 34f
@@ -1517,7 +1534,12 @@ private fun InfoDialog(title: String, body: String, onClose: () -> Unit) {
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.55f))
             .clickable { onClose() }
-            .padding(18.dp),
+            .padding(horizontal = 18.dp)
+            .padding(
+                top = topSafePadding() + 18.dp,
+                bottom = WindowInsets.navigationBars.asPaddingValues()
+                    .calculateBottomPadding() + 18.dp
+            ),
         contentAlignment = Alignment.Center
     ) {
         PanelCard(modifier = Modifier.fillMaxWidth().clickable { }) {
@@ -1559,7 +1581,11 @@ private fun SplashScreen() {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 28.dp)
-                .padding(top = 36.dp, bottom = 30.dp),
+                .padding(
+                    top = topSafePadding() + 36.dp,
+                    bottom = WindowInsets.navigationBars.asPaddingValues()
+                        .calculateBottomPadding() + 30.dp
+                ),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Spacer(modifier = Modifier.weight(1f))
@@ -1618,7 +1644,12 @@ private fun GuideDialog(onClose: () -> Unit) {
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.55f))
-            .padding(18.dp),
+            .padding(horizontal = 18.dp)
+            .padding(
+                top = topSafePadding() + 18.dp,
+                bottom = WindowInsets.navigationBars.asPaddingValues()
+                    .calculateBottomPadding() + 18.dp
+            ),
         contentAlignment = Alignment.Center
     ) {
         PanelCard(modifier = Modifier.fillMaxWidth()) {
