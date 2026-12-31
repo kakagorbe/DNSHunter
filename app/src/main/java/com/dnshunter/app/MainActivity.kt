@@ -349,6 +349,8 @@ private fun DnsHunterApp() {
 
     var tab by remember { mutableIntStateOf(0) }
     var scanning by remember { mutableStateOf(false) }
+    var scanStage by remember { mutableIntStateOf(1) }
+    var hijackedCount by remember { mutableIntStateOf(0) }
     var checked by remember { mutableIntStateOf(0) }
     var total by remember { mutableIntStateOf(0) }
     var healthyCount by remember { mutableIntStateOf(0) }
@@ -391,16 +393,19 @@ private fun DnsHunterApp() {
         }
         val myGeneration = ++generation
         scanning = true
+        scanStage = 1
+        hijackedCount = 0
         checked = 0
         total = 0
         healthyCount = 0
         results = emptyList()
         scanJob = scope.launch {
             try {
-                val found = DnsScanner.scan(
+                val outcome = DnsScanner.scan(
                     context = context,
-                    onProgress = { doneCount, totalCount, healthy ->
+                    onProgress = { stage, doneCount, totalCount, healthy ->
                         if (myGeneration == generation) {
+                            scanStage = stage
                             checked = doneCount
                             total = totalCount
                             healthyCount = healthy
@@ -409,13 +414,17 @@ private fun DnsHunterApp() {
                     onFound = { result ->
                         if (myGeneration == generation) {
                             synchronized(resultsLock) {
-                                results = (results + result).sortedBy { it.pingMs }
+                                results = (results + result).sortedWith(
+                                    compareByDescending<ResolverResult> { it.score }
+                                        .thenBy { it.pingMs }
+                                )
                             }
                         }
                     }
                 )
                 if (myGeneration == generation) {
-                    results = found
+                    results = outcome.results
+                    hijackedCount = outcome.hijackedCount
                     hasScanned = true
                     lastScanNetwork = networkLabel
                     tab = 1
@@ -448,6 +457,7 @@ private fun DnsHunterApp() {
                     networkLabel = networkLabel,
                     resolverCount = resolverCount,
                     scanning = scanning,
+                    scanStage = scanStage,
                     checked = checked,
                     total = total,
                     healthyCount = healthyCount,
@@ -457,6 +467,7 @@ private fun DnsHunterApp() {
                 1 -> ResultsScreen(
                     results = results,
                     scanning = scanning,
+                    hijackedCount = hijackedCount,
                     onCopyTop = {
                         copyText(
                             results.take(10).joinToString("\n") { it.ip },
@@ -528,6 +539,7 @@ private fun ScanScreen(
     networkLabel: String,
     resolverCount: Int,
     scanning: Boolean,
+    scanStage: Int,
     checked: Int,
     total: Int,
     healthyCount: Int,
@@ -630,6 +642,19 @@ private fun ScanScreen(
                     )
                 }
 
+                if (scanning) {
+                    Spacer(modifier = Modifier.height(7.dp))
+                    Text(
+                        if (scanStage == 1) {
+                            "مرحله ۱ از ۲: پیدا کردن ریزالورهای سالم"
+                        } else {
+                            "مرحله ۲ از ۲: تست سازگاری با تونل و امتیازدهی"
+                        },
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Muted
+                    )
+                }
                 if (networkLabel == "VPN روشن است") {
                     Spacer(modifier = Modifier.height(7.dp))
                     Text(
@@ -656,6 +681,7 @@ private fun ScanScreen(
 private fun ResultsScreen(
     results: List<ResolverResult>,
     scanning: Boolean,
+    hijackedCount: Int,
     onCopyTop: () -> Unit,
     onCopyAll: () -> Unit
 ) {
@@ -665,6 +691,15 @@ private fun ResultsScreen(
             fontSize = 15.sp,
             fontWeight = FontWeight.Black
         )
+        if (hijackedCount > 0) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                "${fa(hijackedCount)} ریزالور هایجک‌کننده حذف شد.",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = WarningLip
+            )
+        }
         Spacer(modifier = Modifier.height(8.dp))
 
         if (results.isEmpty()) {
@@ -721,7 +756,7 @@ private fun ResultsScreen(
                                     .padding(horizontal = 9.dp, vertical = 2.dp)
                             ) {
                                 Text(
-                                    result.quality,
+                                    "${result.quality} ${fa(result.score)}",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Black,
                                     color = chipText

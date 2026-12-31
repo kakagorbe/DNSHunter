@@ -12,12 +12,12 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.coroutineContext
 import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -25,29 +25,49 @@ import kotlinx.coroutines.withContext
 data class ResolverResult(
     val ip: String,
     val pingMs: Long,
-    val score: Int
+    val score: Int,
+    val nxdomainOk: Boolean = false,
+    val ednsOk: Boolean = false,
+    val longNameOk: Boolean = false,
+    val txtOk: Boolean = false
 ) {
     val quality: String
         get() = when {
-            pingMs <= 60 -> "عالی"
-            pingMs <= 150 -> "خوب"
+            score >= 80 -> "عالی"
+            score >= 60 -> "خوب"
             else -> "متوسط"
         }
 }
 
+data class ScanOutcome(
+    val results: List<ResolverResult>,
+    val hijackedCount: Int
+)
+
 /**
- * اسکن پایه فاز ۱: برای هر ریزالور یک کوئری DNS واقعی روی UDP پورت ۵۳
- * فرستاده می‌شود؛ زنده بودن، درستی جواب و پینگ اندازه گرفته می‌شود.
- * جواب فقط وقتی قبول است که از خود همان ریزالور آمده باشد، سؤالش همان
- * سؤال ما باشد و دست‌کم یک رکورد A معتبر داشته باشد.
- * تست‌های تونل (NXDOMAIN و EDNS و نام بلند) در فاز ۲ اضافه می‌شوند.
+ * اسکن دومرحله‌ای:
+ * مرحله ۱ روی کل لیست: زنده بودن، درستی جواب و پینگ.
+ * مرحله ۲ فقط روی سالم‌ها: NXDOMAIN و تشخیص هایجک، EDNS با بافر ۱۲۳۲،
+ * نام بلند شبیه ترافیک تونل و عبور TXT؛ بعد امتیاز ۰ تا ۱۰۰.
+ * ایده تست‌ها از findns و StormDNS (مجوز MIT) گرفته شده است.
+ * ریزالوری که برای دامنه ناموجود آی‌پی جعلی بدهد هایجک‌کننده است و
+ * هرگز وارد لیست خوب نمی‌شود.
  */
 object DnsScanner {
 
     private const val CONCURRENCY = 160
+    private const val DEEP_CONCURRENCY = 100
     private const val TIMEOUT_MS = 2000
-    private const val ATTEMPTS = 1
+    private const val DEEP_TIMEOUT_MS = 1800
     private const val TEST_DOMAIN = "example.com"
+    private const val EDNS_SIZE = 1232
+
+    private const val TYPE_A = 1
+    private const val TYPE_TXT = 16
+    private const val TYPE_OPT = 41
+    private const val CLASS_IN = 1
+    private const val RCODE_NOERROR = 0
+    private const val RCODE_NXDOMAIN = 3
 
     fun loadResolvers(context: Context): List<String> {
         return try {
@@ -74,11 +94,14 @@ object DnsScanner {
     @OptIn(ExperimentalCoroutinesApi::class)
     private val scanDispatcher = Dispatchers.IO.limitedParallelism(CONCURRENCY)
 
+    /**
+     * @param onProgress مرحله (۱ یا ۲)، بررسی‌شده، کل همان مرحله، سالم تا اینجا
+     */
     suspend fun scan(
         context: Context,
-        onProgress: (checked: Int, total: Int, healthy: Int) -> Unit,
+        onProgress: (stage: Int, checked: Int, total: Int, healthy: Int) -> Unit,
         onFound: (ResolverResult) -> Unit
-    ): List<ResolverResult> {
+    ): ScanOutcome {
         val resolvers = withContext(Dispatchers.IO) { loadResolvers(context) }
         val total = resolvers.size
         val checked = AtomicInteger(0)
@@ -98,88 +121,196 @@ object DnsScanner {
                 }
             }
         }
-        onProgress(0, total, 0)
+        // نام‌های تصادفی هر اسکن تا کش ریزالور نتیجه را خراب نکند.
+        val nonce = buildString {
+            repeat(12) { append("abcdefghijklmnopqrstuvwxyz0123456789".random()) }
+        }
+        onProgress(1, 0, total, 0)
         try {
-            val results = coroutineScope {
+            // مرحله ۱: زنده بودن و درستی جواب روی کل لیست
+            val alive = coroutineScope {
                 resolvers.map { ip ->
                     async(scanDispatcher) {
                         semaphore.withPermit {
                             coroutineContext.ensureActive()
-                            val result = testResolver(ip, activeSockets, cancelled)
+                            val ping = query(ip, TEST_DOMAIN, TYPE_A, null, TIMEOUT_MS, activeSockets, cancelled)
+                                ?.takeIf { it.rcode == RCODE_NOERROR && it.hasA && !it.truncated }
+                                ?.pingMs
                             val doneCount = checked.incrementAndGet()
+                            if (ping != null) healthy.incrementAndGet()
+                            onProgress(1, doneCount, total, healthy.get())
+                            if (ping != null) ip to ping else null
+                        }
+                    }
+                }.awaitAll()
+            }.filterNotNull()
+
+            // مرحله ۲: تست‌های سازگاری با تونل فقط روی سالم‌ها
+            val deepTotal = alive.size
+            val deepChecked = AtomicInteger(0)
+            val goodCount = AtomicInteger(0)
+            val hijackedCount = AtomicInteger(0)
+            val deepSemaphore = Semaphore(DEEP_CONCURRENCY)
+            onProgress(2, 0, deepTotal, 0)
+            val results = coroutineScope {
+                alive.map { (ip, ping) ->
+                    async(scanDispatcher) {
+                        deepSemaphore.withPermit {
+                            coroutineContext.ensureActive()
+                            val result = deepTest(ip, ping, nonce, activeSockets, cancelled)
+                            if (result == null) hijackedCount.incrementAndGet()
+                            val doneCount = deepChecked.incrementAndGet()
                             if (result != null) {
-                                healthy.incrementAndGet()
+                                goodCount.incrementAndGet()
                                 onFound(result)
                             }
-                            onProgress(doneCount, total, healthy.get())
+                            onProgress(2, doneCount, deepTotal, goodCount.get())
                             result
                         }
                     }
                 }.awaitAll()
-            }
-            val found = results.filterNotNull()
-            // بازبینی سالم‌ها: یک اندازه‌گیری دوم برای رتبه‌بندی دقیق‌تر پینگ.
-            val verified = coroutineScope {
-                found.map { first ->
-                    async(scanDispatcher) {
-                        semaphore.withPermit {
-                            val second = testResolver(first.ip, activeSockets, cancelled)
-                            if (second == null) {
-                                first
-                            } else {
-                                val bestPing = minOf(first.pingMs, second.pingMs)
-                                first.copy(
-                                    pingMs = bestPing,
-                                    score = (100 - (bestPing / 5).toInt()).coerceIn(10, 100)
-                                )
-                            }
-                        }
-                    }
-                }.awaitAll()
-            }
-            return verified.sortedBy { it.pingMs }
+            }.filterNotNull()
+
+            val sorted = results.sortedWith(
+                compareByDescending<ResolverResult> { it.score }.thenBy { it.pingMs }
+            )
+            return ScanOutcome(results = sorted, hijackedCount = hijackedCount.get())
         } finally {
             cancelHandle?.dispose()
         }
     }
 
-    private fun testResolver(
+    /**
+     * تست عمیق یک ریزالور سالم. خروجی null یعنی هایجک‌کننده است و حذف می‌شود.
+     */
+    private fun deepTest(
         ip: String,
+        stageOnePingMs: Long,
+        nonce: String,
         activeSockets: MutableSet<DatagramSocket>,
         cancelled: AtomicBoolean
     ): ResolverResult? {
-        repeat(ATTEMPTS) {
-            if (cancelled.get()) return null
-            val result = testOnce(ip, activeSockets, cancelled)
-            if (result != null) return result
-        }
-        return null
+        // ۱) NXDOMAIN سالم: دامنه ناموجود باید NXDOMAIN بدهد، نه آی‌پی جعلی.
+        val nx = query(
+            ip, "nx-$nonce.$TEST_DOMAIN", TYPE_A, null,
+            DEEP_TIMEOUT_MS, activeSockets, cancelled
+        )
+        if (cancelled.get()) return null
+        val hijacked = nx != null && nx.rcode == RCODE_NOERROR && nx.hasA
+        if (hijacked) return null
+        val nxdomainOk = nx != null && nx.rcode == RCODE_NXDOMAIN && !nx.hasA
+
+        // ۲) EDNS: جواب باید رکورد OPT با بافر بزرگ داشته باشد.
+        val edns = query(
+            ip, TEST_DOMAIN, TYPE_A, EDNS_SIZE,
+            DEEP_TIMEOUT_MS, activeSockets, cancelled
+        )
+        if (cancelled.get()) return null
+        val ednsOk = edns != null && edns.rcode == RCODE_NOERROR &&
+            edns.hasA && edns.hasOpt && !edns.truncated
+
+        // ۳) نام بلند شبیه ترافیک تونل: دو برچسب بلند تصادفی.
+        val longLabel = (nonce + nonce + nonce + nonce).take(45)
+        val longName = query(
+            ip, "$longLabel.$longLabel.$TEST_DOMAIN", TYPE_A, null,
+            DEEP_TIMEOUT_MS, activeSockets, cancelled
+        )
+        if (cancelled.get()) return null
+        // قبول نام بلند یعنی جواب معتبر DNS برگردد (NXDOMAIN یا جواب عادی)،
+        // نه تایم‌اوت و نه خطای فرمت.
+        val longNameOk = longName != null &&
+            (longName.rcode == RCODE_NXDOMAIN || longName.rcode == RCODE_NOERROR)
+
+        // ۴) عبور TXT: برای تونل‌هایی که با رکورد TXT کار می‌کنند.
+        val txt = query(
+            ip, TEST_DOMAIN, TYPE_TXT, EDNS_SIZE,
+            DEEP_TIMEOUT_MS, activeSockets, cancelled
+        )
+        if (cancelled.get()) return null
+        val txtOk = txt != null && txt.rcode == RCODE_NOERROR && txt.hasTxt
+
+        val bestPing = listOfNotNull(stageOnePingMs, edns?.pingMs).min()
+        val score = scoreOf(bestPing, nxdomainOk, ednsOk, longNameOk, txtOk)
+        return ResolverResult(
+            ip = ip,
+            pingMs = bestPing,
+            score = score,
+            nxdomainOk = nxdomainOk,
+            ednsOk = ednsOk,
+            longNameOk = longNameOk,
+            txtOk = txtOk
+        )
     }
 
-    private fun testOnce(
+    /**
+     * امتیاز ۰ تا ۱۰۰: پینگ ۳۰، درستی جواب ۲۰، NXDOMAIN سالم ۲۰،
+     * EDNS دوازده، نام بلند ۱۰، TXT هشت.
+     */
+    private fun scoreOf(
+        pingMs: Long,
+        nxdomainOk: Boolean,
+        ednsOk: Boolean,
+        longNameOk: Boolean,
+        txtOk: Boolean
+    ): Int {
+        val pingScore = when {
+            pingMs <= 50 -> 30
+            pingMs <= 100 -> 26
+            pingMs <= 200 -> 20
+            pingMs <= 400 -> 14
+            pingMs <= 800 -> 8
+            else -> 4
+        }
+        var score = pingScore + 20
+        if (nxdomainOk) score += 20
+        if (ednsOk) score += 12
+        if (longNameOk) score += 10
+        if (txtOk) score += 8
+        return score.coerceIn(0, 100)
+    }
+
+    private data class DnsResponse(
+        val pingMs: Long,
+        val rcode: Int,
+        val truncated: Boolean,
+        val hasA: Boolean,
+        val hasTxt: Boolean,
+        val hasOpt: Boolean
+    )
+
+    /**
+     * یک کوئری DNS روی UDP 53. جواب فقط وقتی قبول است که از خود همان
+     * ریزالور آمده باشد و سؤالش همان سؤال ما باشد؛ پکت جعلی رد می‌شود و
+     * تا پایان مهلت منتظر جواب واقعی می‌مانیم.
+     */
+    private fun query(
         ip: String,
+        domain: String,
+        qtype: Int,
+        ednsSize: Int?,
+        timeoutMs: Int,
         activeSockets: MutableSet<DatagramSocket>,
         cancelled: AtomicBoolean
-    ): ResolverResult? {
+    ): DnsResponse? {
+        if (cancelled.get()) return null
         val id = Random.nextInt(0, 65536)
-        val query = buildQuery(id, TEST_DOMAIN)
+        val queryBytes = buildQuery(id, domain, qtype, ednsSize)
         var socket: DatagramSocket? = null
         return try {
             val address = InetAddress.getByName(ip)
             socket = DatagramSocket()
             activeSockets.add(socket)
             if (cancelled.get()) return null
-            socket.soTimeout = TIMEOUT_MS
             // سوکت متصل فقط پکت از خود همین ریزالور و پورت ۵۳ را قبول می‌کند.
             socket.connect(address, 53)
             val startedAt = System.nanoTime()
-            socket.send(DatagramPacket(query, query.size, address, 53))
-            val deadlineMs = System.currentTimeMillis() + TIMEOUT_MS
+            socket.send(DatagramPacket(queryBytes, queryBytes.size, address, 53))
+            val deadlineMs = System.currentTimeMillis() + timeoutMs
             while (true) {
                 val remaining = (deadlineMs - System.currentTimeMillis()).toInt()
                 if (remaining <= 0) return null
                 socket.soTimeout = remaining
-                val buffer = ByteArray(2048)
+                val buffer = ByteArray(4096)
                 val receivePacket = DatagramPacket(buffer, buffer.size)
                 try {
                     socket.receive(receivePacket)
@@ -187,11 +318,8 @@ object DnsScanner {
                     return null
                 }
                 val pingMs = (System.nanoTime() - startedAt) / 1_000_000
-                if (isValidAnswer(buffer, receivePacket.length, id)) {
-                    val score = (100 - (pingMs / 5).toInt()).coerceIn(10, 100)
-                    return ResolverResult(ip = ip, pingMs = pingMs, score = score)
-                }
-                // پکت نامربوط یا جعلی بود؛ تا پایان مهلت منتظر جواب واقعی می‌مانیم.
+                val parsed = parseResponse(buffer, receivePacket.length, id, domain, qtype)
+                if (parsed != null) return parsed.copy(pingMs = pingMs)
             }
         } catch (e: Exception) {
             null
@@ -203,7 +331,7 @@ object DnsScanner {
         }
     }
 
-    private fun buildQuery(id: Int, domain: String): ByteArray {
+    private fun buildQuery(id: Int, domain: String, qtype: Int, ednsSize: Int?): ByteArray {
         val out = ByteArrayOutputStream()
         // سربرگ DNS: شناسه، فلگ‌ها (درخواست بازگشتی)، یک سؤال
         out.write((id shr 8) and 0xFF)
@@ -213,7 +341,11 @@ object DnsScanner {
         out.write(0x00); out.write(0x01) // QDCOUNT = 1
         out.write(0x00); out.write(0x00) // ANCOUNT
         out.write(0x00); out.write(0x00) // NSCOUNT
-        out.write(0x00); out.write(0x00) // ARCOUNT
+        if (ednsSize != null) {
+            out.write(0x00); out.write(0x01) // ARCOUNT = 1 (OPT)
+        } else {
+            out.write(0x00); out.write(0x00) // ARCOUNT
+        }
         // نام دامنه به صورت برچسب‌های طول‌دار
         domain.split(".").forEach { label ->
             val bytes = label.toByteArray(Charsets.US_ASCII)
@@ -221,8 +353,16 @@ object DnsScanner {
             out.write(bytes)
         }
         out.write(0x00)
-        out.write(0x00); out.write(0x01) // QTYPE = A
+        out.write((qtype shr 8) and 0xFF); out.write(qtype and 0xFF)
         out.write(0x00); out.write(0x01) // QCLASS = IN
+        if (ednsSize != null) {
+            // رکورد OPT: نام ریشه، نوع ۴۱، اندازه بافر در فیلد کلاس
+            out.write(0x00)
+            out.write(0x00); out.write(TYPE_OPT)
+            out.write((ednsSize shr 8) and 0xFF); out.write(ednsSize and 0xFF)
+            out.write(0x00); out.write(0x00); out.write(0x00); out.write(0x00) // TTL
+            out.write(0x00); out.write(0x00) // RDLEN = 0
+        }
         return out.toByteArray()
     }
 
@@ -260,44 +400,73 @@ object DnsScanner {
         }
     }
 
-    private fun isValidAnswer(data: ByteArray, length: Int, expectedId: Int): Boolean {
-        if (length < 12) return false
-        if (u16(data, 0) != expectedId) return false
+    private fun parseResponse(
+        data: ByteArray,
+        length: Int,
+        expectedId: Int,
+        expectedDomain: String,
+        expectedQtype: Int
+    ): DnsResponse? {
+        if (length < 12) return null
+        if (u16(data, 0) != expectedId) return null
         val flags = u16(data, 2)
         val isResponse = (flags and 0x8000) != 0
         val opcode = (flags shr 11) and 0x0F
         val truncated = (flags and 0x0200) != 0
         val rcode = flags and 0x000F
-        if (!isResponse || opcode != 0 || truncated || rcode != 0) return false
+        if (!isResponse || opcode != 0) return null
 
         val questionCount = u16(data, 4)
         val answerCount = u16(data, 6)
-        if (questionCount < 1 || answerCount < 1) return false
+        val authorityCount = u16(data, 8)
+        val additionalCount = u16(data, 10)
+        if (questionCount < 1) return null
 
         // سؤال داخل جواب باید همان سؤال ما باشد.
         var offset = 12
         repeat(questionCount) { index ->
-            val (name, next) = readName(data, length, offset) ?: return false
-            if (next + 4 > length) return false
+            val (name, next) = readName(data, length, offset) ?: return null
+            if (next + 4 > length) return null
             if (index == 0) {
-                if (!name.equals(TEST_DOMAIN, ignoreCase = true)) return false
-                if (u16(data, next) != 1 || u16(data, next + 2) != 1) return false
+                if (!name.equals(expectedDomain, ignoreCase = true)) return null
+                if (u16(data, next) != expectedQtype || u16(data, next + 2) != CLASS_IN) {
+                    return null
+                }
             }
             offset = next + 4
         }
 
-        // دست‌کم یک رکورد A معتبر در جواب لازم است.
-        repeat(answerCount) {
-            val (_, next) = readName(data, length, offset) ?: return false
-            if (next + 10 > length) return false
-            val type = u16(data, next)
-            val recordClass = u16(data, next + 2)
-            val rdLength = u16(data, next + 8)
-            val rdataStart = next + 10
-            if (rdataStart + rdLength > length) return false
-            if (type == 1 && recordClass == 1 && rdLength == 4) return true
-            offset = rdataStart + rdLength
+        var hasA = false
+        var hasTxt = false
+        var hasOpt = false
+
+        // هر سه بخش جواب، مرجع و اضافی خوانده می‌شوند تا OPT هم پیدا شود.
+        val sections = listOf(answerCount, authorityCount, additionalCount)
+        sections.forEachIndexed { sectionIndex, count ->
+            repeat(count) {
+                val (_, next) = readName(data, length, offset) ?: return null
+                if (next + 10 > length) return null
+                val type = u16(data, next)
+                val recordClass = u16(data, next + 2)
+                val rdLength = u16(data, next + 8)
+                val rdataStart = next + 10
+                if (rdataStart + rdLength > length) return null
+                if (sectionIndex == 0) {
+                    if (type == TYPE_A && recordClass == CLASS_IN && rdLength == 4) hasA = true
+                    if (type == TYPE_TXT && recordClass == CLASS_IN && rdLength > 0) hasTxt = true
+                }
+                if (type == TYPE_OPT) hasOpt = true
+                offset = rdataStart + rdLength
+            }
         }
-        return false
+
+        return DnsResponse(
+            pingMs = 0,
+            rcode = rcode,
+            truncated = truncated,
+            hasA = hasA,
+            hasTxt = hasTxt,
+            hasOpt = hasOpt
+        )
     }
 }
