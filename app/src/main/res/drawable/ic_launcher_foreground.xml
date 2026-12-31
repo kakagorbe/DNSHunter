@@ -4,31 +4,46 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- کره شبکه DNS -->
+    <!-- کره شبکه DNS سرمه‌ای/طلایی -->
     <path
-        android:pathData="M54,24 a30,30 0,1 0,0.01 0"
-        android:fillColor="#4361EE"
-        android:strokeWidth="3"
+        android:pathData="M54,22 a32,32 0,1 0,0.01 0"
+        android:fillColor="#2B2A6B"
+        android:strokeWidth="3.5"
         android:strokeColor="#FFD166" />
     <path
-        android:pathData="M24,54 h60 M54,24 v60"
+        android:pathData="M54,22 a32,32 0,1 0,0.01 0"
+        android:fillColor="#4361EE"
+        android:fillAlpha="0.55" />
+    <path
+        android:pathData="M22,54 h64 M54,22 v64"
         android:strokeWidth="2.4"
         android:strokeColor="#CAF0F8"
         android:fillColor="#00000000" />
     <path
-        android:pathData="M30,38 a30,30 0,0 0,48 0 M30,70 a30,30 0,0 1,48 0"
+        android:pathData="M29,36 a32,32 0,0 0,50 0 M29,72 a32,32 0,0 1,50 0"
         android:strokeWidth="2.4"
         android:strokeColor="#CAF0F8"
         android:fillColor="#00000000" />
+    <path
+        android:pathData="M40,54 a14,32 0,1 0,28 0 a14,32 0,1 0,-28 0"
+        android:strokeWidth="2"
+        android:strokeColor="#CAF0F8"
+        android:strokeAlpha="0.8"
+        android:fillColor="#00000000" />
+    <!-- گره‌های شبکه -->
+    <path android:pathData="M54,22 a4,4 0,1 0,0.01 0" android:fillColor="#FFD166" />
+    <path android:pathData="M22,54 a4,4 0,1 0,0.01 0" android:fillColor="#22C55E" />
+    <path android:pathData="M86,54 a4,4 0,1 0,0.01 0" android:fillColor="#FFD166" />
+    <path android:pathData="M54,86 a4,4 0,1 0,0.01 0" android:fillColor="#22C55E" />
     <!-- ذره‌بین -->
     <path
-        android:pathData="M66,66 a13,13 0,1 0,0.01 0"
+        android:pathData="M68,68 a12,12 0,1 0,0.01 0"
         android:fillColor="#CAF0F8"
-        android:fillAlpha="0.55"
+        android:fillAlpha="0.45"
         android:strokeWidth="4"
         android:strokeColor="#FFFFFF" />
     <path
-        android:pathData="M75,75 L88,88"
+        android:pathData="M76,76 L89,89"
         android:strokeWidth="7"
         android:strokeColor="#FFD166"
         android:strokeLineCap="round"

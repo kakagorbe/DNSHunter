@@ -30,6 +30,8 @@ data class ResolverResult(
     val ednsOk: Boolean = false,
     val longNameOk: Boolean = false,
     val txtOk: Boolean = false,
+    /** به دامنه تونل کاربر می‌رسد (فقط وقتی دامنه داده شده). */
+    val domainOk: Boolean = false,
     /** مرحله ۱ پیدا شده ولی هنوز تست عمیق و امتیاز ندارد. */
     val pending: Boolean = false
 ) {
@@ -71,7 +73,21 @@ object DnsScanner {
     private const val RCODE_NOERROR = 0
     private const val RCODE_NXDOMAIN = 3
 
+    /** فایل لیست به‌روزشده از اینترنت؛ اگر باشد جای لیست داخلی را می‌گیرد. */
+    fun updatedListFile(context: Context): java.io.File =
+        java.io.File(context.filesDir, "resolvers_updated.txt")
+
     fun loadResolvers(context: Context): List<String> {
+        // اول لیست به‌روزشده از اینترنت، وگرنه لیست داخلی برنامه.
+        try {
+            val updated = updatedListFile(context)
+            if (updated.exists()) {
+                val ips = parseIps(updated.readText())
+                if (ips.size >= 100) return ips
+            }
+        } catch (e: Exception) {
+            // لیست داخلی استفاده می‌شود.
+        }
         return try {
             context.assets.open("resolvers.txt").bufferedReader().useLines { lines ->
                 lines.map { it.trim() }
@@ -84,7 +100,30 @@ object DnsScanner {
         }
     }
 
-    private fun isValidIpv4(value: String): Boolean {
+    /** آی‌پی‌های معتبر را از هر متنی بیرون می‌کشد؛ تکراری‌ها حذف می‌شوند. */
+    fun parseIps(text: String): List<String> =
+        Regex("""\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b""").findAll(text)
+            .map { it.value }
+            .filter { isValidIpv4(it) }
+            .distinct()
+            .toList()
+
+    fun isValidDomain(value: String): Boolean {
+        val domain = value.trim().lowercase().removePrefix("https://")
+            .removePrefix("http://").substringBefore("/").trimEnd('.')
+        if (domain.isEmpty() || domain.length > 253 || !domain.contains('.')) return false
+        return domain.split(".").all { label ->
+            label.isNotEmpty() && label.length <= 63 &&
+                label.all { it.isLetterOrDigit() || it == '-' } &&
+                !label.startsWith("-") && !label.endsWith("-")
+        }
+    }
+
+    fun cleanDomain(value: String): String =
+        value.trim().lowercase().removePrefix("https://")
+            .removePrefix("http://").substringBefore("/").trimEnd('.')
+
+    fun isValidIpv4(value: String): Boolean {
         val parts = value.split(".")
         if (parts.size != 4) return false
         return parts.all { part ->
@@ -105,10 +144,26 @@ object DnsScanner {
         onFound: (ResolverResult) -> Unit,
         onAlive: (ResolverResult) -> Unit = {},
         /** اگر داده شود فقط همین آی‌پی‌ها اسکن می‌شوند (اسکن دوباره تاریخچه یا لیست واردشده). */
-        onlyIps: List<String>? = null
+        onlyIps: List<String>? = null,
+        /** دامنه تونل کاربر؛ اگر داده شود رسیدن به آن هم تست می‌شود. */
+        tunnelDomain: String? = null,
+        /** اسکن سریع: زیرمجموعه کوچک‌تر و تست عمیق فقط روی بهترین‌ها. */
+        quick: Boolean = false,
+        /** ادامه اسکن متوقف‌شده: این آی‌پی‌ها قبلاً بررسی شده‌اند. */
+        skipIps: Set<String> = emptySet(),
+        /** سالم‌های پیدا‌شده قبل از توقف، برای ادامه از همان‌جا. */
+        seedAlive: List<ResolverResult> = emptyList(),
+        onCheckedIp: (String) -> Unit = {}
     ): ScanOutcome {
-        val resolvers = onlyIps?.filter { isValidIpv4(it) }?.distinct()
+        val allResolvers = onlyIps?.filter { isValidIpv4(it) }?.distinct()
             ?: withContext(Dispatchers.IO) { loadResolvers(context) }
+        // اسکن سریع روی یک‌سوم لیست می‌چرخد تا زودتر تمام شود.
+        val scoped = if (quick && onlyIps == null) {
+            allResolvers.filterIndexed { index, _ -> index % 3 == 0 }
+        } else {
+            allResolvers
+        }
+        val resolvers = scoped.filterNot { it in skipIps }
         val total = resolvers.size
         val checked = AtomicInteger(0)
         val healthy = AtomicInteger(0)
@@ -143,6 +198,7 @@ object DnsScanner {
                             val ping = query(ip, TEST_DOMAIN, TYPE_A, null, TIMEOUT_MS, activeSockets, cancelled)
                                 ?.takeIf { it.rcode == RCODE_NOERROR && it.hasA && !it.truncated }
                                 ?.pingMs
+                            onCheckedIp(ip)
                             val doneCount = checked.incrementAndGet()
                             if (ping != null) {
                                 healthy.incrementAndGet()
@@ -155,20 +211,28 @@ object DnsScanner {
                     }
                 }.awaitAll()
             }.filterNotNull()
+            // ادامه اسکن: سالم‌های قبل از توقف هم وارد تست عمیق می‌شوند.
+            val aliveAll = (seedAlive.map { it.ip to it.pingMs } + alive)
+                .distinctBy { it.first }
+            val aliveScoped = if (quick) {
+                aliveAll.sortedBy { it.second }.take(400)
+            } else {
+                aliveAll
+            }
 
             // مرحله ۲: تست‌های سازگاری با تونل فقط روی سالم‌ها
-            val deepTotal = alive.size
+            val deepTotal = aliveScoped.size
             val deepChecked = AtomicInteger(0)
             val goodCount = AtomicInteger(0)
             val hijackedCount = AtomicInteger(0)
             val deepSemaphore = Semaphore(DEEP_CONCURRENCY)
             onProgress(2, 0, deepTotal, 0)
             val results = coroutineScope {
-                alive.map { (ip, ping) ->
+                aliveScoped.map { (ip, ping) ->
                     async(scanDispatcher) {
                         deepSemaphore.withPermit {
                             coroutineContext.ensureActive()
-                            val result = deepTest(ip, ping, nonce, activeSockets, cancelled)
+                            val result = deepTest(ip, ping, nonce, activeSockets, cancelled, tunnelDomain)
                             if (result == null) hijackedCount.incrementAndGet()
                             val doneCount = deepChecked.incrementAndGet()
                             if (result != null) {
@@ -199,7 +263,8 @@ object DnsScanner {
         stageOnePingMs: Long,
         nonce: String,
         activeSockets: MutableSet<DatagramSocket>,
-        cancelled: AtomicBoolean
+        cancelled: AtomicBoolean,
+        tunnelDomain: String? = null
     ): ResolverResult? {
         // ۱) NXDOMAIN سالم: دامنه ناموجود باید NXDOMAIN بدهد، نه آی‌پی جعلی.
         val nx = query(
@@ -240,6 +305,21 @@ object DnsScanner {
         if (cancelled.get()) return null
         val txtOk = txt != null && txt.rcode == RCODE_NOERROR && txt.hasTxt
 
+        // ۵) دامنه تونل کاربر: کوئری زیردامنه تصادفی باید از ریزالور رد شود و
+        // جواب معتبر برگردد؛ این رسیدن به دامنه است، نه تضمین اتصال تونل.
+        var domainOk = false
+        val cleanDomain = tunnelDomain?.let { cleanDomain(it) }
+        if (!cleanDomain.isNullOrEmpty() && isValidDomain(cleanDomain)) {
+            val domainResponse = query(
+                ip, "t-$nonce.$cleanDomain", TYPE_A, null,
+                DEEP_TIMEOUT_MS, activeSockets, cancelled
+            )
+            if (cancelled.get()) return null
+            domainOk = domainResponse != null && !domainResponse.truncated &&
+                (domainResponse.rcode == RCODE_NXDOMAIN ||
+                    domainResponse.rcode == RCODE_NOERROR)
+        }
+
         val bestPing = listOfNotNull(stageOnePingMs, edns?.pingMs).min()
         val score = scoreOf(bestPing, nxdomainOk, ednsOk, longNameOk, txtOk)
         return ResolverResult(
@@ -249,7 +329,8 @@ object DnsScanner {
             nxdomainOk = nxdomainOk,
             ednsOk = ednsOk,
             longNameOk = longNameOk,
-            txtOk = txtOk
+            txtOk = txtOk,
+            domainOk = domainOk
         )
     }
 
