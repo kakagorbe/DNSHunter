@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:drawable="@color/ic_launcher_background" />
+    <item android:drawable="@drawable/splash_gradient" />
     <item
-        android:width="180dp"
-        android:height="180dp"
+        android:width="210dp"
+        android:height="210dp"
         android:gravity="center"
-        android:drawable="@drawable/ic_splash" />
+        android:drawable="@drawable/ic_splash_native" />
 </layer-list>

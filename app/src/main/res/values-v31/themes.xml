@@ -2,9 +2,9 @@
 <resources>
     <style name="Theme.DNSHunter" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@drawable/splash_background</item>
-        <item name="android:statusBarColor">#141233</item>
-        <item name="android:navigationBarColor">#FFFDF7</item>
-        <item name="android:windowSplashScreenBackground">#141233</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash</item>
+        <item name="android:statusBarColor">#050B18</item>
+        <item name="android:navigationBarColor">#050B18</item>
+        <item name="android:windowSplashScreenBackground">#050B18</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_native</item>
     </style>
 </resources>

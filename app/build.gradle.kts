@@ -106,13 +106,28 @@ abstract class GenerateIconTask : DefaultTask() {
         return out
     }
 
-    private fun padded(src: BufferedImage, canvas: Int, fraction: Double): BufferedImage {
+    // اثر را با حاشیه امن و کمی جابه‌جایی به راست و بالا می‌نشاند؛
+    // امضای Meh گوشه پایین چپ اثر است و با این جابه‌جایی زیر ماسک
+    // دایره‌ای آیکون تطبیقی و اسپلش بومی اندروید نمی‌رود.
+    private fun padded(
+        src: BufferedImage,
+        canvas: Int,
+        fraction: Double,
+        shiftX: Double = 0.0,
+        shiftY: Double = 0.0,
+        backgroundRgb: Int? = null
+    ): BufferedImage {
         val inner = (canvas * fraction).toInt()
         val out = BufferedImage(canvas, canvas, BufferedImage.TYPE_INT_ARGB)
         val g = out.createGraphics()
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
-        val offset = (canvas - inner) / 2
-        g.drawImage(src, offset, offset, inner, inner, null)
+        if (backgroundRgb != null) {
+            g.color = java.awt.Color(backgroundRgb)
+            g.fillRect(0, 0, canvas, canvas)
+        }
+        val offsetX = (canvas - inner) / 2 + (canvas * shiftX).toInt()
+        val offsetY = (canvas - inner) / 2 + (canvas * shiftY).toInt()
+        g.drawImage(src, offsetX, offsetY, inner, inner, null)
         g.dispose()
         return out
     }
@@ -126,12 +141,22 @@ abstract class GenerateIconTask : DefaultTask() {
             val d = File(root, dir); d.mkdirs()
             ImageIO.write(img, "png", File(d, name))
         }
-        // پیش‌زمینه آیکون تطبیقی: اثر هنری در ناحیه امن وسط، تا ماسک دایره/مربع
-        // رادار و امضای Meh را نبرد.
-        write("drawable-xxxhdpi", "ic_launcher_artwork.png", padded(src, 432, 0.66))
-        write("drawable-xxxhdpi", "ic_splash.png", scaled(src, 640))
+        // پیش‌زمینه آیکون تطبیقی: اثر در ناحیه امن و کمی راست و بالا،
+        // تا ماسک دایره/مربع رادار و امضای Meh را نبرد.
+        write(
+            "drawable-xxxhdpi", "ic_launcher_artwork.png",
+            padded(src, 432, 0.62, shiftX = 0.04, shiftY = -0.04)
+        )
+        // اسپلش داخل برنامه: اثر کامل و بدون برش، با گوشه گرد در رابط کاربری.
+        write("drawable-xxxhdpi", "ic_splash_artwork.png", scaled(src, 640))
+        // اسپلش بومی اندروید: نسخه کوچک‌تر با حاشیه امن، چون سیستم آن را
+        // داخل ماسک آیکون می‌گذارد و نسخه کامل را از وسط می‌برید.
+        write(
+            "drawable-xxxhdpi", "ic_splash_native.png",
+            padded(src, 640, 0.58, shiftX = 0.03, shiftY = -0.03)
+        )
         // نسخه تک‌رنگ برای آیکون تم‌دار اندروید ۱۳ به بعد
-        val monoBase = padded(src, 432, 0.66)
+        val monoBase = padded(src, 432, 0.62, shiftX = 0.04, shiftY = -0.04)
         val mono = BufferedImage(432, 432, BufferedImage.TYPE_INT_ARGB)
         for (y in 0 until 432) for (x in 0 until 432) {
             val rgb = monoBase.getRGB(x, y)
@@ -149,8 +174,14 @@ abstract class GenerateIconTask : DefaultTask() {
             "mipmap-mdpi" to 48, "mipmap-hdpi" to 72, "mipmap-xhdpi" to 96,
             "mipmap-xxhdpi" to 144, "mipmap-xxxhdpi" to 192
         ).forEach { (dir, size) ->
-            write(dir, "ic_launcher.png", scaled(src, size))
-            write(dir, "ic_launcher_round.png", scaled(src, size))
+            // آیکون قدیمی هم روی پس‌زمینه سرمه‌ای هم‌رنگ لبه اثر و با حاشیه امن،
+            // تا ماسک لانچر امضای Meh را نبرد.
+            val legacy = padded(
+                src, size, 0.86, shiftX = 0.015, shiftY = -0.015,
+                backgroundRgb = 0x050B18
+            )
+            write(dir, "ic_launcher.png", legacy)
+            write(dir, "ic_launcher_round.png", legacy)
         }
     }
 }

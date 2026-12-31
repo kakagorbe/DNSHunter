@@ -17,6 +17,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,6 +25,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -36,6 +38,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -70,7 +73,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.platform.LocalContext
@@ -1522,44 +1527,67 @@ private fun InfoDialog(title: String, body: String, onClose: () -> Unit) {
 
 @Composable
 private fun SplashScreen() {
+    val artworkShape = RoundedCornerShape(38.dp)
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
-                Brush.radialGradient(
-                    colors = listOf(NavyLight, Navy, NavyDeep),
-                    center = Offset(900f, 0f),
-                    radius = 1400f
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF0A1230),
+                        Color(0xFF050B18),
+                        Color(0xFF020610)
+                    )
                 )
             )
-            .padding(24.dp)
     ) {
         Column(
-            modifier = Modifier.align(Alignment.Center),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 28.dp)
+                .padding(top = 36.dp, bottom = 30.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            Spacer(modifier = Modifier.weight(1f))
+            // اثر کامل و بدون برش؛ گوشه‌های گرد و قاب طلایی باریک،
+            // تا مثل یک کارت شیک روی پس‌زمینه سرمه‌ای بنشیند و Meh هم دیده شود.
+            Image(
+                painter = painterResource(R.drawable.ic_splash_artwork),
+                contentDescription = "آیکون DNS Hunter",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxWidth(0.88f)
+                    .widthIn(max = 340.dp)
+                    .aspectRatio(1f)
+                    .shadow(18.dp, artworkShape)
+                    .clip(artworkShape)
+                    .border(1.5.dp, Gold.copy(alpha = 0.55f), artworkShape)
+            )
+            Spacer(modifier = Modifier.height(26.dp))
             Text(
                 text = buildAnnotatedString {
                     withStyle(SpanStyle(color = Color.White)) { append("DNS ") }
                     withStyle(SpanStyle(color = Gold)) { append("Hunter") }
                 },
                 fontFamily = LalezarFamily,
-                fontSize = 44.sp
+                fontSize = 46.sp
             )
+            Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = "اسکنر ریزالور DNS",
                 color = Color.White.copy(alpha = 0.88f),
-                fontSize = 13.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.ExtraBold
             )
+            Spacer(modifier = Modifier.weight(1.35f))
+            Text(
+                text = "ساخته‌شده توسط $CreatorName",
+                color = Color.White.copy(alpha = 0.78f),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
+            )
         }
-        Text(
-            text = "ساخته‌شده توسط $CreatorName",
-            color = Color.White.copy(alpha = 0.75f),
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.align(Alignment.BottomCenter)
-        )
     }
 }
 
