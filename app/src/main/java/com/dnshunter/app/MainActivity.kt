@@ -480,9 +480,11 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private fun fa(value: Number): String {
+private fun fa(value: Number): String = fa(value.toString())
+
+private fun fa(value: String): String {
     val persian = "۰۱۲۳۴۵۶۷۸۹"
-    return value.toString().map { ch ->
+    return value.map { ch ->
         if (ch.isDigit()) persian[ch - '0'] else ch
     }.joinToString("")
 }
