@@ -2,6 +2,8 @@
 
 <img src="docs/banner.svg" alt="DNS Hunter" width="100%"/>
 
+<img src="docs/icon.svg" alt="آیکون DNS Hunter" width="160"/>
+
 **یه دکمه بزن، ریزالور سالم رو پیدا کن.**
 
 برنامه اندرویدی فارسی و ساده برای پیدا کردن ریزالور DNS سالم برای تونل DNS؛

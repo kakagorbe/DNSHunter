@@ -1,5 +1,9 @@
+import java.awt.RenderingHints
+import java.awt.image.BufferedImage
 import java.io.File
 import java.net.URI
+import java.util.Base64
+import javax.imageio.ImageIO
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.tasks.OutputDirectory
@@ -86,11 +90,84 @@ val downloadFonts by tasks.registering(DownloadFontsTask::class) {
     outputDir.set(layout.buildDirectory.dir("generated/res/fonts"))
 }
 
+// آیکون نهایی (رادار واقعی، لوگوی DNS و امضای Meh) به‌صورت متنی در
+// app/icon/icon.b64 نگه داشته می‌شود و هنگام بیلد به PNGهای لازم تبدیل می‌شود،
+// چون فایل باینری در ریپو نگه داشته نمی‌شود.
+abstract class GenerateIconTask : DefaultTask() {
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    private fun scaled(src: BufferedImage, size: Int): BufferedImage {
+        val out = BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB)
+        val g = out.createGraphics()
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+        g.drawImage(src, 0, 0, size, size, null)
+        g.dispose()
+        return out
+    }
+
+    private fun padded(src: BufferedImage, canvas: Int, fraction: Double): BufferedImage {
+        val inner = (canvas * fraction).toInt()
+        val out = BufferedImage(canvas, canvas, BufferedImage.TYPE_INT_ARGB)
+        val g = out.createGraphics()
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+        val offset = (canvas - inner) / 2
+        g.drawImage(src, offset, offset, inner, inner, null)
+        g.dispose()
+        return out
+    }
+
+    @TaskAction
+    fun generate() {
+        val b64 = File(project.projectDir, "icon/icon.b64").readText().replace("\\s".toRegex(), "")
+        val src = ImageIO.read(Base64.getDecoder().decode(b64).inputStream())
+        val root = outputDir.get().asFile
+        fun write(dir: String, name: String, img: BufferedImage) {
+            val d = File(root, dir); d.mkdirs()
+            ImageIO.write(img, "png", File(d, name))
+        }
+        // پیش‌زمینه آیکون تطبیقی: اثر هنری در ناحیه امن وسط، تا ماسک دایره/مربع
+        // رادار و امضای Meh را نبرد.
+        write("drawable-xxxhdpi", "ic_launcher_artwork.png", padded(src, 432, 0.66))
+        write("drawable-xxxhdpi", "ic_splash.png", scaled(src, 640))
+        // نسخه تک‌رنگ برای آیکون تم‌دار اندروید ۱۳ به بعد
+        val monoBase = padded(src, 432, 0.66)
+        val mono = BufferedImage(432, 432, BufferedImage.TYPE_INT_ARGB)
+        for (y in 0 until 432) for (x in 0 until 432) {
+            val rgb = monoBase.getRGB(x, y)
+            val a = (rgb ushr 24) and 0xFF
+            if (a > 0) {
+                val r = (rgb shr 16) and 0xFF
+                val g = (rgb shr 8) and 0xFF
+                val b = rgb and 0xFF
+                val lum = (r * 299 + g * 587 + b * 114) / 1000
+                if (lum > 45) mono.setRGB(x, y, (lum shl 24) or 0xFFFFFF)
+            }
+        }
+        write("drawable-xxxhdpi", "ic_launcher_monochrome.png", mono)
+        listOf(
+            "mipmap-mdpi" to 48, "mipmap-hdpi" to 72, "mipmap-xhdpi" to 96,
+            "mipmap-xxhdpi" to 144, "mipmap-xxxhdpi" to 192
+        ).forEach { (dir, size) ->
+            write(dir, "ic_launcher.png", scaled(src, size))
+            write(dir, "ic_launcher_round.png", scaled(src, size))
+        }
+    }
+}
+
+val generateIcon by tasks.registering(GenerateIconTask::class) {
+    outputDir.set(layout.buildDirectory.dir("generated/res/icon"))
+}
+
 androidComponents {
     onVariants { variant ->
         variant.sources.res?.addGeneratedSourceDirectory(
             downloadFonts,
             DownloadFontsTask::outputDir
+        )
+        variant.sources.res?.addGeneratedSourceDirectory(
+            generateIcon,
+            GenerateIconTask::outputDir
         )
     }
 }
