@@ -18,6 +18,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.invokeOnCancellation
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -321,6 +322,8 @@ object DnsScanner {
                 val parsed = parseResponse(buffer, receivePacket.length, id, domain, qtype)
                 if (parsed != null) return parsed.copy(pingMs = pingMs)
             }
+            @Suppress("UNREACHABLE_CODE")
+            null
         } catch (e: Exception) {
             null
         } finally {
