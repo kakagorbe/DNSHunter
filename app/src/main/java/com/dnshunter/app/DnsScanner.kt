@@ -29,7 +29,9 @@ data class ResolverResult(
     val nxdomainOk: Boolean = false,
     val ednsOk: Boolean = false,
     val longNameOk: Boolean = false,
-    val txtOk: Boolean = false
+    val txtOk: Boolean = false,
+    /** مرحله ۱ پیدا شده ولی هنوز تست عمیق و امتیاز ندارد. */
+    val pending: Boolean = false
 ) {
     val quality: String
         get() = when {
@@ -100,7 +102,8 @@ object DnsScanner {
     suspend fun scan(
         context: Context,
         onProgress: (stage: Int, checked: Int, total: Int, healthy: Int) -> Unit,
-        onFound: (ResolverResult) -> Unit
+        onFound: (ResolverResult) -> Unit,
+        onAlive: (ResolverResult) -> Unit = {}
     ): ScanOutcome {
         val resolvers = withContext(Dispatchers.IO) { loadResolvers(context) }
         val total = resolvers.size
@@ -138,7 +141,11 @@ object DnsScanner {
                                 ?.takeIf { it.rcode == RCODE_NOERROR && it.hasA && !it.truncated }
                                 ?.pingMs
                             val doneCount = checked.incrementAndGet()
-                            if (ping != null) healthy.incrementAndGet()
+                            if (ping != null) {
+                                healthy.incrementAndGet()
+                                // نمایش زنده وسط اسکن؛ امتیاز در مرحله ۲ می‌آید.
+                                onAlive(ResolverResult(ip = ip, pingMs = ping, score = 0, pending = true))
+                            }
                             onProgress(1, doneCount, total, healthy.get())
                             if (ping != null) ip to ping else null
                         }
