@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300" role="img" aria-label="DNS Hunter features">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1b1a4d"/>
+      <stop offset="1" stop-color="#0b1026"/>
+    </linearGradient>
+    <linearGradient id="bar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#22c55e"/>
+      <stop offset="1" stop-color="#4f46e5"/>
+    </linearGradient>
+    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="3" cy="3" r="2" fill="#ffffff" opacity="0.12"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="300" fill="url(#bg)"/>
+  <rect width="1200" height="300" fill="url(#dots)"/>
+  <text x="600" y="52" text-anchor="middle" font-family="Tahoma, Arial, sans-serif" font-size="30" font-weight="bold" fill="#ffffff">Live scan · Score 0–100 · Dark mode</text>
+  <g font-family="Tahoma, Arial, sans-serif" font-size="19" font-weight="bold">
+    <g>
+      <rect x="70" y="90" width="320" height="120" rx="18" fill="#151b3d" stroke="#2a3266" stroke-width="2"/>
+      <text x="230" y="132" text-anchor="middle" fill="#ffd166">Scanning…</text>
+      <rect x="100" y="152" width="260" height="14" rx="7" fill="#0b1026"/>
+      <rect x="100" y="152" width="60" height="14" rx="7" fill="url(#bar)">
+        <animate attributeName="width" values="40;260;40" dur="4s" repeatCount="indefinite"/>
+      </rect>
+      <circle cx="130" cy="192" r="7" fill="#22c55e">
+        <animate attributeName="opacity" values="1;0.25;1" dur="1.4s" repeatCount="indefinite"/>
+      </circle>
+      <text x="240" y="199" text-anchor="middle" fill="#a5b4fc" font-size="16">healthy found live</text>
+    </g>
+    <g>
+      <rect x="440" y="90" width="320" height="120" rx="18" fill="#151b3d" stroke="#2a3266" stroke-width="2"/>
+      <text x="600" y="132" text-anchor="middle" fill="#ffd166">Best resolvers</text>
+      <g fill="#e8ecff" font-size="17">
+        <text x="480" y="165">80.75.2.15</text>
+        <text x="480" y="193">46.209.50.15</text>
+      </g>
+      <g font-size="15">
+        <rect x="645" y="146" width="88" height="26" rx="13" fill="#14532d"/>
+        <text x="689" y="164" text-anchor="middle" fill="#86efac">100 ★</text>
+        <rect x="645" y="174" width="88" height="26" rx="13" fill="#14532d"/>
+        <text x="689" y="192" text-anchor="middle" fill="#86efac">100 ★</text>
+      </g>
+      <animateTransform attributeName="transform" type="translate" values="0 0;0 -5;0 0" dur="3s" repeatCount="indefinite"/>
+    </g>
+    <g>
+      <rect x="810" y="90" width="320" height="120" rx="18" fill="#151b3d" stroke="#2a3266" stroke-width="2"/>
+      <text x="970" y="132" text-anchor="middle" fill="#ffd166">Copy · Export · Share</text>
+      <rect x="875" y="150" width="190" height="42" rx="12" fill="#4f46e5"/>
+      <rect x="875" y="188" width="190" height="6" rx="3" fill="#3730a3"/>
+      <text x="970" y="178" text-anchor="middle" fill="#ffffff" font-size="18">Best for me</text>
+      <animateTransform attributeName="transform" type="translate" values="0 0;0 5;0 0" dur="3s" begin="0.6s" repeatCount="indefinite"/>
+    </g>
+  </g>
+  <text x="600" y="262" text-anchor="middle" font-family="Tahoma, Arial, sans-serif" font-size="18" fill="#a5b4fc">History · Filters · Favorites · TXT import/export · Tunnel-domain test</text>
+</svg>
