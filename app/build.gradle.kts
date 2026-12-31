@@ -155,6 +155,13 @@ abstract class GenerateIconTask : DefaultTask() {
             "drawable-xxxhdpi", "ic_splash_native.png",
             padded(src, 640, 0.58, shiftX = 0.03, shiftY = -0.03)
         )
+        // کره هدر (نمونه انتخابی امین: شیشه‌ای سرمه‌ای با حلقه طلایی)
+        // به‌صورت WebP متنی در app/icon/globe.b64 است و مستقیم نوشته می‌شود.
+        val globeB64 = File(project.projectDir, "icon/globe.b64")
+            .readText().replace("\\s".toRegex(), "")
+        val globeDir = File(root, "drawable-xxxhdpi"); globeDir.mkdirs()
+        File(globeDir, "header_globe.webp")
+            .writeBytes(Base64.getDecoder().decode(globeB64))
         // نسخه تک‌رنگ برای آیکون تم‌دار اندروید ۱۳ به بعد
         val monoBase = padded(src, 432, 0.62, shiftX = 0.04, shiftY = -0.04)
         val mono = BufferedImage(432, 432, BufferedImage.TYPE_INT_ARGB)
