@@ -152,6 +152,6 @@ gradle assembleDebug
 
 <div align="center">
 
-**DNS Hunter** · نسخه ۱٫۳ · ساخته‌شده با ❤️ برای اینترنت آزاد
+**DNS Hunter** · نسخه ۱٫۳ · ساخته‌شده توسط **Aminnoo Mehraban** با ❤️ برای اینترنت آزاد
 
 </div>

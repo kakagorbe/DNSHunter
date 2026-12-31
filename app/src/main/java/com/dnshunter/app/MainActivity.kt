@@ -103,6 +103,7 @@ private val NavyDeep = Color(0xFF141233)
 private val Navy = Color(0xFF2B2A6B)
 private val NavyLight = Color(0xFF5A4FCF)
 private val Gold = Color(0xFFFFD166)
+private const val CreatorName = "Aminnoo Mehraban"
 private val SuccessBg = Color(0xFF22C55E)
 private val SuccessLip = Color(0xFF15803D)
 private val PrimaryBg = Color(0xFF4F46E5)
@@ -889,6 +890,11 @@ private fun DnsHunterApp(
     var updatingList by remember { mutableStateOf(false) }
     var retesting by remember { mutableStateOf(false) }
     var showGuide by remember { mutableStateOf(!Store.loadGuideSeen(context)) }
+    var showSplash by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        delay(1200)
+        showSplash = false
+    }
     var quickMode by remember { mutableStateOf(Store.loadQuickMode(context)) }
     var qualityInfo by remember { mutableStateOf<ResolverResult?>(null) }
     var infoMessage by remember { mutableStateOf<String?>(null) }
@@ -1453,7 +1459,10 @@ private fun DnsHunterApp(
         }
     }
 
-    if (showGuide) {
+    if (showSplash) {
+        SplashScreen()
+    }
+    if (showGuide && !showSplash) {
         GuideDialog(onClose = {
             showGuide = false
             Store.saveGuideSeen(context)
@@ -1512,6 +1521,49 @@ private fun InfoDialog(title: String, body: String, onClose: () -> Unit) {
 }
 
 @Composable
+private fun SplashScreen() {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(NavyLight, Navy, NavyDeep),
+                    center = Offset(900f, 0f),
+                    radius = 1400f
+                )
+            )
+            .padding(24.dp)
+    ) {
+        Column(
+            modifier = Modifier.align(Alignment.Center),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = buildAnnotatedString {
+                    withStyle(SpanStyle(color = Color.White)) { append("DNS ") }
+                    withStyle(SpanStyle(color = Gold)) { append("Hunter") }
+                },
+                fontFamily = LalezarFamily,
+                fontSize = 44.sp
+            )
+            Text(
+                text = "اسکنر ریزالور DNS",
+                color = Color.White.copy(alpha = 0.88f),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+        }
+        Text(
+            text = "ساخته‌شده توسط $CreatorName",
+            color = Color.White.copy(alpha = 0.75f),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
+    }
+}
+
+@Composable
 private fun GuideDialog(onClose: () -> Unit) {
     val palette = LocalPalette.current
     var page by remember { mutableIntStateOf(0) }
@@ -1542,6 +1594,13 @@ private fun GuideDialog(onClose: () -> Unit) {
                     "${fa(page + 1)} از ${fa(pages.size)}",
                     fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
                 )
+                if (page == pages.lastIndex) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        "ساخته‌شده توسط $CreatorName",
+                        fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = palette.muted
+                    )
+                }
                 Spacer(modifier = Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     TactileButton(
@@ -2605,6 +2664,13 @@ private fun SettingsScreen(
                         color = palette.muted
                     )
                 }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    "ساخته‌شده توسط $CreatorName",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = palette.muted
+                )
                 Spacer(modifier = Modifier.height(7.dp))
                 Text(
                     "اگر دامنه تونلت را بدهی، در اسکن بعدی مشخص می‌شود کدام ریزالورها به آن می‌رسند. این رسیدن به دامنه است، نه تضمین اتصال.",
