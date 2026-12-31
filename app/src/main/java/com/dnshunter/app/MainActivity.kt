@@ -30,6 +30,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -1436,30 +1439,41 @@ private fun DnsHunterApp(
             }
         }
 
-        // تب‌های پایین
-        Row(
+        // تب‌های پایین: داخل قاب، بالاتر از نوار حرکتی/ناوبری گوشی
+        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 11.dp)
-                .padding(bottom = 11.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(top = 8.dp, bottom = navBottom + 16.dp)
         ) {
-            val tabs = listOf("اسکن", "نتیجه", "تاریخچه", "تنظیمات")
-            tabs.forEachIndexed { index, title ->
-                val active = tab == index
-                TactileButton(
-                    text = title,
-                    background = if (active) PrimaryBg else palette.softBg,
-                    lip = if (active) PrimaryLip else palette.softBorder,
-                    textColor = if (active) Color.White else palette.softText,
-                    onClick = { tab = index },
-                    modifier = Modifier.weight(1f),
-                    height = 44.dp,
-                    radius = 12.dp,
-                    fontSize = 13f,
-                    shadowDepth = 3.dp,
-                    pressDepth = 2.dp
-                )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .shadow(8.dp, RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(palette.card)
+                    .border(2.dp, palette.cardBorder, RoundedCornerShape(18.dp))
+                    .padding(horizontal = 7.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val tabs = listOf("اسکن", "نتیجه", "تاریخچه", "تنظیمات")
+                tabs.forEachIndexed { index, title ->
+                    val active = tab == index
+                    TactileButton(
+                        text = title,
+                        background = if (active) PrimaryBg else palette.softBg,
+                        lip = if (active) PrimaryLip else palette.softBorder,
+                        textColor = if (active) Color.White else palette.softText,
+                        onClick = { tab = index },
+                        modifier = Modifier.weight(1f),
+                        height = 46.dp,
+                        radius = 12.dp,
+                        fontSize = 13f,
+                        shadowDepth = 3.dp,
+                        pressDepth = 2.dp
+                    )
+                }
             }
         }
     }
