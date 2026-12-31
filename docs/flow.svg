@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="150" viewBox="0 0 900 150" role="img" aria-label="اسکن، نتیجه، کپی">
+  <defs>
+    <linearGradient id="g1" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4ade80"/>
+      <stop offset="1" stop-color="#22c55e"/>
+    </linearGradient>
+    <linearGradient id="g2" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#818cf8"/>
+      <stop offset="1" stop-color="#4f46e5"/>
+    </linearGradient>
+    <linearGradient id="g3" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fbbf24"/>
+      <stop offset="1" stop-color="#f59e0b"/>
+    </linearGradient>
+  </defs>
+  <g font-family="Tahoma, sans-serif" font-weight="bold" text-anchor="middle">
+    <g>
+      <rect x="40" y="35" width="220" height="80" rx="18" fill="url(#g1)" stroke="#15803d" stroke-width="3"/>
+      <text x="150" y="72" font-size="27" fill="#ffffff">۱. اسکن</text>
+      <text x="150" y="100" font-size="15" fill="#dcfce7">دکمه سبز رو بزن</text>
+      <animateTransform attributeName="transform" type="translate" values="0 0;0 -6;0 0" dur="2.4s" repeatCount="indefinite"/>
+    </g>
+    <path d="M275 75 H330" stroke="#17142b" stroke-width="4" stroke-linecap="round"/>
+    <path d="M318 62 L336 75 L318 88 Z" fill="#17142b">
+      <animate attributeName="opacity" values="0.3;1;0.3" dur="1.6s" repeatCount="indefinite"/>
+    </path>
+    <g>
+      <rect x="345" y="35" width="220" height="80" rx="18" fill="url(#g2)" stroke="#3730a3" stroke-width="3"/>
+      <text x="455" y="72" font-size="27" fill="#ffffff">۲. نتیجه</text>
+      <text x="455" y="100" font-size="15" fill="#e0e7ff">بهترین‌ها مرتب شدن</text>
+      <animateTransform attributeName="transform" type="translate" values="0 0;0 -6;0 0" begin="0.8s" dur="2.4s" repeatCount="indefinite"/>
+    </g>
+    <path d="M580 75 H635" stroke="#17142b" stroke-width="4" stroke-linecap="round"/>
+    <path d="M623 62 L641 75 L623 88 Z" fill="#17142b">
+      <animate attributeName="opacity" values="0.3;1;0.3" begin="0.8s" dur="1.6s" repeatCount="indefinite"/>
+    </path>
+    <g>
+      <rect x="650" y="35" width="220" height="80" rx="18" fill="url(#g3)" stroke="#b45309" stroke-width="3"/>
+      <text x="760" y="72" font-size="27" fill="#ffffff">۳. کپی</text>
+      <text x="760" y="100" font-size="15" fill="#fef3c7">ببرش توی SlipNet</text>
+      <animateTransform attributeName="transform" type="translate" values="0 0;0 -6;0 0" begin="1.6s" dur="2.4s" repeatCount="indefinite"/>
+    </g>
+  </g>
+</svg>
