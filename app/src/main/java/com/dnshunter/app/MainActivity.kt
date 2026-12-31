@@ -694,33 +694,18 @@ private fun Header() {
                     fontWeight = FontWeight.ExtraBold
                 )
             }
-            // کره شبکه DNS با حلقه طلایی
-            Canvas(modifier = Modifier.size(56.dp)) {
-                val center = Offset(size.width / 2, size.height / 2)
-                val radius = size.minDimension / 2 - 4f
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFFBDEFFF), Color(0xFF4361EE), Navy),
-                        center = Offset(center.x - radius * 0.35f, center.y - radius * 0.4f),
-                        radius = radius * 1.6f
-                    ),
-                    radius = radius,
-                    center = center
-                )
-                drawCircle(color = Gold, radius = radius, center = center, style = Stroke(4f))
-                drawOval(
-                    color = Color(0xFFCAF0F8).copy(alpha = 0.75f),
-                    topLeft = Offset(center.x - radius, center.y - radius * 0.45f),
-                    size = Size(radius * 2, radius * 0.9f),
-                    style = Stroke(2.5f)
-                )
-                drawOval(
-                    color = Color(0xFFCAF0F8).copy(alpha = 0.75f),
-                    topLeft = Offset(center.x - radius * 0.45f, center.y - radius),
-                    size = Size(radius * 0.9f, radius * 2),
-                    style = Stroke(2.5f)
-                )
-            }
+            // کره هدر: نمونه انتخابی امین (شیشه‌ای سرمه‌ای، حلقه طلایی)
+            val globeShape = RoundedCornerShape(18.dp)
+            Image(
+                painter = painterResource(R.drawable.header_globe),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(64.dp)
+                    .shadow(6.dp, globeShape)
+                    .clip(globeShape)
+                    .border(1.5.dp, Gold.copy(alpha = 0.65f), globeShape)
+            )
         }
     }
 }
