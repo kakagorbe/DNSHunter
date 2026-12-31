@@ -18,7 +18,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.invokeOnCancellation
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -112,7 +111,8 @@ object DnsScanner {
         // و اسکن واقعاً بایستد، نه اینکه تا تایم‌اوت ادامه پیدا کند.
         val activeSockets = ConcurrentHashMap.newKeySet<DatagramSocket>()
         val cancelled = AtomicBoolean(false)
-        val cancelHandle = coroutineContext[Job]?.invokeOnCancellation {
+        val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { cause ->
+            if (cause == null) return@invokeOnCompletion
             cancelled.set(true)
             activeSockets.forEach { socket ->
                 try {
