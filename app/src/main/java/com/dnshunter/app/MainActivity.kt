@@ -16,6 +16,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -77,6 +83,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -1546,9 +1554,97 @@ private fun InfoDialog(title: String, body: String, onClose: () -> Unit) {
     }
 }
 
+/** نقشه جهان نقطه‌ای با پین‌های ریزالور و مسیرهای نورانی؛ پس‌زمینه صفحه شروع. */
+@Composable
+private fun WorldMapBackdrop(pulse: Float) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        // قاره‌ها به‌صورت بیضی‌های تقریبی (x, y, شعاع x, شعاع y) نسبت به صفحه
+        val continents = listOf(
+            floatArrayOf(0.18f, 0.30f, 0.16f, 0.10f), // آمریکای شمالی
+            floatArrayOf(0.28f, 0.52f, 0.08f, 0.11f), // آمریکای جنوبی
+            floatArrayOf(0.50f, 0.28f, 0.09f, 0.07f), // اروپا
+            floatArrayOf(0.53f, 0.48f, 0.10f, 0.13f), // آفریقا
+            floatArrayOf(0.72f, 0.30f, 0.20f, 0.11f), // آسیا
+            floatArrayOf(0.82f, 0.58f, 0.09f, 0.07f)  // اقیانوسیه
+        )
+        val step = w / 34f
+        var gy = step
+        while (gy < h) {
+            var gx = step / 2f
+            while (gx < w) {
+                val nx = gx / w
+                val ny = gy / h
+                val inside = continents.any { c ->
+                    val dx = (nx - c[0]) / c[2]
+                    val dy = (ny - c[1]) / c[3]
+                    dx * dx + dy * dy <= 1f
+                }
+                if (inside) {
+                    drawCircle(
+                        color = Color(0xFF7DD3FC).copy(alpha = 0.20f),
+                        radius = step * 0.13f,
+                        center = Offset(gx, gy)
+                    )
+                }
+                gx += step
+            }
+            gy += step
+        }
+        // پین‌های ریزالور و مسیرهای نورانی بینشان
+        val pins = listOf(
+            Offset(0.16f, 0.30f), Offset(0.30f, 0.50f), Offset(0.50f, 0.27f),
+            Offset(0.57f, 0.38f), Offset(0.68f, 0.32f), Offset(0.82f, 0.57f),
+            Offset(0.44f, 0.46f)
+        ).map { Offset(it.x * w, it.y * h) }
+        val routes = listOf(0 to 2, 2 to 3, 3 to 4, 4 to 5, 2 to 6, 0 to 1, 3 to 5)
+        routes.forEach { (a, b) ->
+            val p1 = pins[a]
+            val p2 = pins[b]
+            val mid = Offset((p1.x + p2.x) / 2f, minOf(p1.y, p2.y) - h * 0.07f)
+            val path = Path().apply {
+                moveTo(p1.x, p1.y)
+                quadraticBezierTo(mid.x, mid.y, p2.x, p2.y)
+            }
+            drawPath(path, color = Gold.copy(alpha = 0.35f), style = Stroke(width = 2f))
+        }
+        pins.forEachIndexed { i, pin ->
+            val phase = (pulse + i * 0.17f) % 1f
+            drawCircle(
+                color = Gold.copy(alpha = 0.35f * (1f - phase)),
+                radius = 6f + phase * 26f,
+                center = pin,
+                style = Stroke(width = 2f)
+            )
+            drawCircle(color = Gold, radius = 5f, center = pin)
+            drawCircle(color = Color.White, radius = 2f, center = pin)
+        }
+    }
+}
+
 @Composable
 private fun SplashScreen() {
     val artworkShape = RoundedCornerShape(38.dp)
+    val transition = rememberInfiniteTransition(label = "splash")
+    val pulse by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1800, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "pulse"
+    )
+    val sweep by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "sweep"
+    )
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1562,6 +1658,8 @@ private fun SplashScreen() {
                 )
             )
     ) {
+        // ترکیب نمونه ۱ و ۲: نقشه جهان با پین‌ها پشت رادار مرکزی
+        WorldMapBackdrop(pulse)
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -1574,20 +1672,48 @@ private fun SplashScreen() {
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Spacer(modifier = Modifier.weight(1f))
-            // اثر کامل و بدون برش؛ گوشه‌های گرد و قاب طلایی باریک،
-            // تا مثل یک کارت شیک روی پس‌زمینه سرمه‌ای بنشیند و Meh هم دیده شود.
-            Image(
-                painter = painterResource(R.drawable.ic_splash_artwork),
-                contentDescription = "آیکون DNS Hunter",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxWidth(0.88f)
-                    .widthIn(max = 340.dp)
-                    .aspectRatio(1f)
-                    .shadow(18.dp, artworkShape)
-                    .clip(artworkShape)
-                    .border(1.5.dp, Gold.copy(alpha = 0.55f), artworkShape)
-            )
+            Box(contentAlignment = Alignment.Center) {
+                // حلقه‌های پالس و پرتو چرخان رادار دور اثر مرکزی
+                Canvas(modifier = Modifier.size(330.dp)) {
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    val maxR = size.width / 2f
+                    listOf(0.82f, 0.94f).forEach { f ->
+                        drawCircle(
+                            color = Gold.copy(alpha = 0.22f),
+                            radius = maxR * f,
+                            center = center,
+                            style = Stroke(width = 2f)
+                        )
+                    }
+                    drawCircle(
+                        color = Color(0xFF22C55E).copy(alpha = 0.30f * (1f - pulse)),
+                        radius = maxR * (0.70f + pulse * 0.30f),
+                        center = center,
+                        style = Stroke(width = 3f)
+                    )
+                    rotate(degrees = sweep, pivot = center) {
+                        drawLine(
+                            color = Gold.copy(alpha = 0.55f),
+                            start = center,
+                            end = Offset(center.x, center.y - maxR * 0.96f),
+                            strokeWidth = 3f
+                        )
+                    }
+                }
+                // اثر رادار کامل و بدون برش؛ Meh هم داخلش دیده می‌شود.
+                Image(
+                    painter = painterResource(R.drawable.ic_splash_artwork),
+                    contentDescription = "آیکون DNS Hunter",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxWidth(0.72f)
+                        .widthIn(max = 280.dp)
+                        .aspectRatio(1f)
+                        .shadow(18.dp, artworkShape)
+                        .clip(artworkShape)
+                        .border(1.5.dp, Gold.copy(alpha = 0.55f), artworkShape)
+                )
+            }
             Spacer(modifier = Modifier.height(26.dp))
             Text(
                 text = buildAnnotatedString {
