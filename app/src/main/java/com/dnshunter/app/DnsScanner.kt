@@ -439,18 +439,90 @@ object DnsScanner {
     /** آی‌پی‌های معتبر را از هر متنی بیرون می‌کشد؛ تکراری‌ها حذف می‌شوند. */
     fun parseIps(text: String): List<String> = parseImport(text).ips
 
-    fun cleanDomain(value: String): String {
-        var domain = value.trim().lowercase()
+    private fun cleanPlainDomain(value: String): String {
+        var domain = value.trim().trim('"', '\'', ',', ';').lowercase()
         domain = domain.removePrefix("https://").removePrefix("http://")
         domain = domain.substringBefore("/").substringBefore("?").substringBefore("#")
         if ('@' in domain) domain = domain.substringAfterLast('@')
         // پورت احتمالی کانفیگ جزو دامنه نیست.
         if (domain.count { it == ':' } == 1) domain = domain.substringBefore(':')
-        return domain.trim().trimEnd('.')
+        return domain.trim().trim('"', '\'', ',', ';').trimEnd('.')
     }
 
-    fun isValidDomain(value: String): Boolean {
-        val domain = cleanDomain(value)
+    /** ورودی شبیه کانفیگ کامل است، نه یک دامنه ساده که کاربر تایپ می‌کند. */
+    fun looksLikeConfig(value: String): Boolean {
+        val text = value.trim()
+        val lower = text.lowercase()
+        return lower.contains("soar://") || lower.contains("unbar://") ||
+            text.contains('{') || text.contains("\"domain\"") ||
+            text.contains("\"zone\"") || text.length > 253
+    }
+
+    private fun decodeConfigPayload(payload: String): String? {
+        val compact = payload.filterNot { it.isWhitespace() }
+            .replace('-', '+').replace('_', '/')
+        if (compact.length < 16 || !compact.all {
+                it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '+' || it == '/' || it == '='
+            }
+        ) return null
+        val padded = compact + "=".repeat((4 - compact.length % 4) % 4)
+        return try {
+            String(Base64.getDecoder().decode(padded), Charsets.UTF_8)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * دامنه تونل را از دامنه ساده، لینک soar/unbar یا JSON کانفیگ
+     * بیرون می‌کشد. فقط دامنه برگردانده می‌شود؛ خود کانفیگ و کلیدش
+     * هیچ‌جا ذخیره نمی‌شود.
+     */
+    fun extractTunnelDomain(value: String): String? {
+        val text = value.trim().take(200_000)
+        if (text.isEmpty()) return null
+
+        val candidates = mutableListOf(text, text.replace("\\\"", "\""))
+        Regex("""(?i)(?:soar|unbar)://([A-Za-z0-9+/=_-]+)""")
+            .findAll(text.filterNot { it.isWhitespace() })
+            .forEach { match -> decodeConfigPayload(match.groupValues[1])?.let(candidates::add) }
+        // گاهی فقط بخش رمزگذاری‌شده کانفیگ کپی می‌شود، بدون soar:// یا unbar://.
+        if (!text.contains('{') && !text.contains(' ')) {
+            decodeConfigPayload(text)?.let(candidates::add)
+        }
+
+        val keys = listOf(
+            "domain", "zone", "tunnelDomain", "tunnel_domain",
+            "serverDomain", "server_domain", "tunnelZone", "tunnel_zone"
+        )
+        for (key in keys) {
+            val patterns = listOf(
+                Regex(""""$key"\s*:\s*"([^"]+)"""", RegexOption.IGNORE_CASE),
+                Regex("""(?i)(?:^|[\s,{])$key\s*[:=]\s*"?([A-Za-z0-9.-]+)""")
+            )
+            for (candidate in candidates) {
+                for (pattern in patterns) {
+                    for (match in pattern.findAll(candidate)) {
+                        val domain = cleanPlainDomain(match.groupValues[1].replace("\\/", "/"))
+                        if (isValidPlainDomain(domain)) return domain
+                    }
+                }
+            }
+        }
+
+        // لینک اشتراک/صفحه وب دامنه تونل نیست؛ فقط دامنه ساده یا نشانی بدون مسیر قبول است.
+        if (Regex("""(?i)^https?://[^/\s]+/.+""").containsMatchIn(text)) return null
+        val plain = cleanPlainDomain(text)
+        return plain.takeIf { !looksLikeConfig(text) && isValidPlainDomain(it) }
+    }
+
+    fun cleanDomain(value: String): String =
+        extractTunnelDomain(value) ?: cleanPlainDomain(value)
+
+    fun isValidDomain(value: String): Boolean = isValidPlainDomain(cleanDomain(value))
+
+    private fun isValidPlainDomain(value: String): Boolean {
+        val domain = cleanPlainDomain(value)
         if (domain.isEmpty() || domain.length > 253 || !domain.contains('.')) return false
         if (isValidIpv4(domain)) return false
         val labels = domain.split(".")

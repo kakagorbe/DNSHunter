@@ -584,8 +584,12 @@ private object Store {
         ).take(253)
 
     fun saveDomain(context: Context, domain: String) {
+        // اگر کانفیگ کامل چسبانده شده باشد فقط دامنه‌اش ذخیره می‌شود؛
+        // خود کانفیگ و کلیدش هیچ‌وقت روی گوشی ذخیره نمی‌شود.
+        val stored = DnsScanner.extractTunnelDomain(domain)
+            ?: if (DnsScanner.looksLikeConfig(domain)) "" else domain.take(253)
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putString(KEY_DOMAIN, domain).apply()
+            .edit().putString(KEY_DOMAIN, stored).apply()
     }
 
     fun loadListUpdatedAt(context: Context): Long =
@@ -2197,7 +2201,10 @@ private fun DnsHunterApp(
                 liveResults = paused.live
                 results = paused.live.filter { !it.pending }
                 resumeOnlyIps = paused.onlyIps
-                if (paused.domain.isNotBlank()) tunnelDomain = paused.domain
+                if (paused.domain.isNotBlank()) {
+                    tunnelDomain = DnsScanner.extractTunnelDomain(paused.domain)
+                        ?: if (DnsScanner.looksLikeConfig(paused.domain)) "" else paused.domain
+                }
                 quickMode = paused.quick
                 canResume = paused.network.isBlank() || paused.network.substringBefore(" •") == detectNetwork(context).substringBefore(" •")
             }
@@ -2976,17 +2983,58 @@ private fun DnsHunterApp(
                 )
                 else -> SettingsScreen(
                     tunnelDomain = tunnelDomain,
-                    onDomainChange = {
-                        tunnelDomain = it
-                        Store.saveDomain(context, it)
+                    onDomainChange = { input ->
+                        val extracted = DnsScanner.extractTunnelDomain(input)
+                        when {
+                            extracted != null && (DnsScanner.looksLikeConfig(input) ||
+                                input.contains("://") || input.contains('/')) -> {
+                                tunnelDomain = extracted
+                                Store.saveDomain(context, extracted)
+                                Toast.makeText(
+                                    context,
+                                    if (DnsScanner.looksLikeConfig(input)) "دامنه از کانفیگ درآورده شد" else "دامنه چسبانده شد",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                            DnsScanner.looksLikeConfig(input) && input.trim().length > 20 -> {
+                                // کانفیگ ناقص/نامعتبر را نگه نمی‌داریم تا کلیدش ذخیره نشود.
+                                Toast.makeText(context, "دامنه‌ای در این کانفیگ پیدا نشد؛ کانفیگ کامل را بچسبان", Toast.LENGTH_LONG).show()
+                            }
+                            else -> {
+                                tunnelDomain = input
+                                Store.saveDomain(context, input)
+                            }
+                        }
                     },
                     onPaste = {
                         val pasted = clipboard.getText()?.text?.trim().orEmpty()
                         if (pasted.isNotEmpty()) {
-                            tunnelDomain = DnsScanner.cleanDomain(pasted)
-                            Store.saveDomain(context, tunnelDomain)
-                            Toast.makeText(context, if (DnsScanner.isValidDomain(tunnelDomain) && !DnsScanner.isPublicDomain(tunnelDomain)) "دامنه چسبانده شد" else "چسبانده شد، ولی این دامنه برای تست تونل درست نیست", Toast.LENGTH_LONG)
-                                .show()
+                            val extracted = DnsScanner.extractTunnelDomain(pasted)
+                            if (extracted != null) {
+                                tunnelDomain = extracted
+                                Store.saveDomain(context, extracted)
+                                Toast.makeText(
+                                    context,
+                                    when {
+                                        DnsScanner.isPublicDomain(extracted) ->
+                                            "این دامنه عمومی است و برای تست تونل درست نیست"
+                                        DnsScanner.looksLikeConfig(pasted) ->
+                                            "دامنه از کانفیگ درآورده شد"
+                                        else -> "دامنه چسبانده شد"
+                                    },
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    if (DnsScanner.looksLikeConfig(pasted)) {
+                                        "دامنه‌ای در این کانفیگ پیدا نشد؛ کانفیگ کامل را بچسبان"
+                                    } else {
+                                        "این دامنه برای تست تونل درست نیست"
+                                    },
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
                         } else {
                             Toast.makeText(context, "چیزی برای چسباندن نیست", Toast.LENGTH_SHORT)
                                 .show()
@@ -3711,7 +3759,7 @@ private fun ScanScreen(
         "وسط اسکن می‌توانی بروی برنامه دیگر؛ اسکن ادامه دارد. اعلان پیشرفت فقط بیرون برنامه می‌آید و وقتی برگردی پنهان می‌شود.",
         "اگر اسکن را متوقف کردی، با «ادامه اسکن از همان‌جا» از همان نقطه ادامه می‌دهد.",
         "اگر همین پیدا‌شده‌ها کافی است، «پایان و دیدن نتیجه‌ها» بقیه را رد می‌کند و فقط همان‌ها را به نتیجه می‌برد.",
-        "اگر کانفیگت دامنه تونل دارد، قبل از اسکن از تنظیمات واردش کن؛ آن‌وقت هر ریزالور با پرسش‌های شبیه تونل زیر دامنه خودت تست می‌شود و فقط اگر جواب واقعی از دامنه‌ات برگردد نشان تأیید می‌گیرد. اگر دامنه وارد نشده باشد، مرحله سخت‌گیرانه رد می‌شود و نتیجه‌ها فقط پاسخ‌دهنده‌اند."
+        "اگر کانفیگ داری، قبل از اسکن کل کانفیگ را در تنظیمات ← دامنه تونل بچسبان تا برنامه خودش دامنه را دربیاورد؛ آن‌وقت هر ریزالور با پرسش‌های شبیه تونل زیر دامنه خودت تست می‌شود و فقط اگر جواب واقعی از دامنه‌ات برگردد نشان تأیید می‌گیرد. اگر دامنه وارد نشده باشد، مرحله سخت‌گیرانه رد می‌شود و نتیجه‌ها فقط پاسخ‌دهنده‌اند."
     )
     Column(
         modifier = Modifier
@@ -4371,7 +4419,7 @@ private fun ResultsScreen(
         "آیکون لغزنده فیلترهاست (پینگ، کیفیت، علاقه‌مندی و جست‌وجو)؛ آیکون اشتراک گزینه‌هاست (کپی همه، خروجی \u2066txt\u2069، اشتراک، گزارش مرتب و تست سریع).",
         "اگر اینترنت ملی است و فقط پیامک کار می‌کند، از گزینه‌ها «کد پیامکی ۱۰ بهترین» را بفرست؛ گیرنده همان کد را در تنظیمات ← لیست ریزالورها ← وارد کردن می‌چسباند.",
         "بهترین‌ها را در \u2066SlipNet\u2069 یا \u2066WhiteDNS\u2069 بگذار و همان‌جا تست نهایی را بگیر.",
-        "اگر کانفیگت دامنه تونل دارد حتماً از تنظیمات واردش کن؛ اسکن با همان دامنه تست می‌شود و فقط ریزالورهایی نشان «برای دامنه‌ات تأیید شد» می‌گیرند که جواب واقعی از دامنه‌ات برگردانند. اگر دامنه وارد نشده باشد، مرحله سخت‌گیرانه رد می‌شود و نتیجه‌ها فقط پاسخ‌دهنده‌اند."
+        "اگر کانفیگ داری، کل کانفیگ را در تنظیمات ← دامنه تونل بچسبان تا برنامه خودش دامنه را دربیاورد؛ اسکن با همان دامنه تست می‌شود و فقط ریزالورهایی نشان «برای دامنه‌ات تأیید شد» می‌گیرند که جواب واقعی از دامنه‌ات برگردانند. اگر دامنه وارد نشده باشد، مرحله سخت‌گیرانه رد می‌شود و نتیجه‌ها فقط پاسخ‌دهنده‌اند."
     )
     // عوض‌کردن فیلتر یا جست‌وجو یعنی شروع از اول لیست.
     LaunchedEffect(pingLimit, qualityFilter, sortByPing, search, favoritesOnly, domainOnly) {
@@ -5206,7 +5254,7 @@ private fun SettingsScreen(
     var openSection by rememberSaveable { mutableStateOf("") }
     val settingsTips = listOf(
         "ظاهر برنامه را خودکار، روشن یا تیره کن؛ «فونت و دکمه بزرگ» خواندن و زدن را راحت‌تر می‌کند.",
-        "دامنه تونل اختیاری است و بیشتر کاربرها ندارند؛ خالی بماند مرحله سخت‌گیرانه رد می‌شود و فقط پاسخ‌دهنده‌ها می‌آیند. اگر کانفیگت دامنه داده همان را بچسبان تا مرحله سخت‌گیرانه اجرا شود، نه دامنه‌هایی مثل \u2066google.com\u2069.",
+        "دامنه تونل اختیاری است و بیشتر کاربرها ندارند؛ خالی بماند مرحله سخت‌گیرانه رد می‌شود و فقط پاسخ‌دهنده‌ها می‌آیند. اگر کانفیگ داری، کل کانفیگ \u2066soar://\u2069 یا \u2066unbar://\u2069 یا \u2066JSON\u2069 را در بخش دامنه بچسبان؛ برنامه خودش دامنه را درمی‌آورد و فقط همان را نگه می‌دارد.",
         "اگر اینترنت قطع یا ملی است، از «لیست ریزالورها ← آماده آفلاین» استفاده کن؛ همه رنج‌ها داخل برنامه‌اند و می‌توانی فقط یک بسته را اسکن کنی یا با لیست فعلی ترکیبش کنی. آخرین اسکن و علاقه‌مندی‌ها هم منبع آماده‌اند.",
         "در «لیست ریزالورها ← وارد کردن» وقتی اینترنت هست به‌روز کن یا لیست خودت را با چسباندن، رنج آی‌پی، فایل \u2066txt/csv/json\u2069 یا نشانی \u2066https\u2069 وارد کن؛ کد پیامکی \u2066DH1\u2069 را هم همان‌جا بچسبان. خروجی و اشتراک لیست فعلی آفلاین هم کار می‌کند و «پاک کردن لیست من» تو را به همه رنج‌ها برمی‌گرداند.",
         "از تاریخچه و علاقه‌مندی‌ها پشتیبان بگیر تا با عوض کردن گوشی برشان گردانی؛ «راهنمای شروع» هم آموزش اولین اجرا را دوباره نشان می‌دهد."
@@ -5369,7 +5417,7 @@ private fun SettingsScreen(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    "اگر کانفیگ یا سرویس‌دهنده‌ات دامنه داده، همان را اینجا بچسبان تا مرحله سخت‌گیرانه اجرا شود: پرسش‌های رمزگذاری‌شده زیر دامنه‌ات از هر ریزالور فرستاده می‌شود و فقط با چند جواب واقعی از سرور دامنه‌ات نشان «برای دامنه‌ات تأیید شد» می‌گیرد. دامنه‌های عمومی مثل \u2066google.com\u2069 فایده‌ای ندارند. این تست اتصال کامل تونل نیست، چون کلید تونلت را ندارد.",
+                    "لازم نیست دامنه را خودت پیدا کنی: کل کانفیگ \u2066soar://…\u2069 یا \u2066unbar://…\u2069 یا \u2066JSON\u2069 کانفیگ را همین‌جا بچسبان؛ برنامه خودش دامنه تونل را درمی‌آورد و فقط دامنه را نگه می‌دارد، نه کل کانفیگ و کلیدش را. بعد مرحله سخت‌گیرانه با همان دامنه اجرا می‌شود. دامنه‌های عمومی مثل \u2066google.com\u2069 فایده‌ای ندارند.",
                     fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.muted
                 )
                 Spacer(modifier = Modifier.height(8.dp))
@@ -5377,7 +5425,7 @@ private fun SettingsScreen(
                     OutlinedTextField(
                         value = tunnelDomain,
                         onValueChange = onDomainChange,
-                        placeholder = { Text("t.example.com") },
+                        placeholder = { Text("t.example.com  یا  soar://…  یا  unbar://…") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
@@ -5394,7 +5442,7 @@ private fun SettingsScreen(
                 }
                 Spacer(modifier = Modifier.height(7.dp))
                 TactileButton(
-                    text = "چسباندن دامنه",
+                    text = "چسباندن دامنه یا کانفیگ",
                     background = palette.softBg,
                     lip = palette.softBorder,
                     textColor = palette.softText,
@@ -5408,7 +5456,7 @@ private fun SettingsScreen(
                 )
                 if (tunnelDomain.isNotBlank() && !DnsScanner.isValidDomain(tunnelDomain)) {
                     Spacer(modifier = Modifier.height(7.dp))
-                    Text("این دامنه درست نیست و در اسکن حساب نمی‌شود؛ دامنه کانفیگ را مثل t.example.com بچسبان یا خالی‌اش کن.", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.dangerText)
+                    Text("این دامنه درست نیست و در اسکن حساب نمی‌شود؛ دامنه را مثل t.example.com یا کل کانفیگ soar/unbar را بچسبان، یا خالی‌اش کن.", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.dangerText)
                 }
                 if (DnsScanner.isPublicDomain(tunnelDomain)) {
                     Spacer(modifier = Modifier.height(7.dp))
@@ -5830,7 +5878,7 @@ private fun SettingsScreen(
                     )
                     Spacer(modifier = Modifier.height(7.dp))
                     Text(
-                        "اگر کانفیگت دامنه تونل دارد از بخش «دامنه تونل (اختیاری)» واردش کن تا اسکن با همان دامنه انجام شود؛ بدون دامنه نتیجه عمومی است و برای تونل تضمینی نیست.",
+                        "اگر کانفیگ داری، کل کانفیگ را در بخش «دامنه تونل (اختیاری)» بچسبان تا برنامه خودش دامنه را دربیاورد تا اسکن با همان دامنه انجام شود؛ بدون دامنه نتیجه عمومی است و برای تونل تضمینی نیست.",
                         fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
                     )
                     Spacer(modifier = Modifier.height(8.dp))
