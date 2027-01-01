@@ -3827,16 +3827,55 @@ private fun ResultsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = if (compactHeight) 180.dp else 320.dp)
-                    .verticalScroll(rememberScrollState())
                     .padding(top = 7.dp)
+                    .background(palette.card, RoundedCornerShape(16.dp))
+                    .border(1.dp, palette.softBorder, RoundedCornerShape(16.dp))
+                    .padding(10.dp)
+                    .heightIn(max = if (compactHeight) 190.dp else 340.dp)
+                    .verticalScroll(rememberScrollState())
             ) {
+                // مرتب‌سازی خط جدا، قبل از کیفیت‌ها
                 Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    listOf(0 to "همه پینگ‌ها", 100 to "زیر ۱۰۰", 300 to "زیر ۳۰۰", 500 to "زیر ۵۰۰")
-                        .forEach { (limit, title) ->
+                    Text(
+                        "مرتب‌سازی:",
+                        fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = Gold
+                    )
+                    TactileButton(
+                        text = "امتیاز",
+                        background = if (!sortByPing) Gold else palette.softBg,
+                        lip = if (!sortByPing) WarningLip else palette.softBorder,
+                        textColor = if (!sortByPing) NavyDeep else palette.softText,
+                        onClick = { sortByPing = false },
+                        modifier = Modifier.width(64.dp),
+                        height = 38.dp, radius = 999.dp, fontSize = 12.5f,
+                        shadowDepth = 3.dp, pressDepth = 2.dp
+                    )
+                    TactileButton(
+                        text = "پینگ",
+                        background = if (sortByPing) Gold else palette.softBg,
+                        lip = if (sortByPing) WarningLip else palette.softBorder,
+                        textColor = if (sortByPing) NavyDeep else palette.softText,
+                        onClick = { sortByPing = true },
+                        modifier = Modifier.width(56.dp),
+                        height = 38.dp, radius = 999.dp, fontSize = 12.5f,
+                        shadowDepth = 3.dp, pressDepth = 2.dp
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                // پینگ‌های آماده شبکه‌ای ولی چیپ‌ها اندازه متن
+                listOf(
+                    listOf(0 to "همه پینگ‌ها", 100 to "زیر ۱۰۰"),
+                    listOf(300 to "زیر ۳۰۰", 500 to "زیر ۵۰۰")
+                ).forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        rowItems.forEach { (limit, title) ->
                             val active = pingLimit == limit
                             TactileButton(
                                 text = title,
@@ -3844,13 +3883,14 @@ private fun ResultsScreen(
                                 lip = if (active) PrimaryLip else palette.softBorder,
                                 textColor = if (active) Color.White else palette.softText,
                                 onClick = { pingLimit = limit; customPingText = "" },
-                                modifier = Modifier.width(104.dp),
-                                height = 44.dp, radius = 999.dp, fontSize = 13f,
+                                modifier = Modifier.width(if (limit == 0) 92.dp else 70.dp),
+                                height = 38.dp, radius = 999.dp, fontSize = 12.5f,
                                 shadowDepth = 3.dp, pressDepth = 2.dp
                             )
                         }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
                 }
-                Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -3886,8 +3926,8 @@ private fun ResultsScreen(
                             val value = parseFaInt(customPingText)
                             if (value != null && value in 1..10000) pingLimit = value
                         },
-                        modifier = Modifier.width(76.dp),
-                        height = 44.dp, radius = 12.dp, fontSize = 13f,
+                        modifier = Modifier.width(62.dp),
+                        height = 40.dp, radius = 12.dp, fontSize = 12.5f,
                         shadowDepth = 3.dp, pressDepth = 2.dp,
                         enabled = (parseFaInt(customPingText) ?: 0) in 1..10000
                     )
@@ -3898,8 +3938,8 @@ private fun ResultsScreen(
                             lip = palette.softBorder,
                             textColor = palette.dangerText,
                             onClick = { pingLimit = 0; customPingText = "" },
-                            modifier = Modifier.width(64.dp),
-                            height = 44.dp, radius = 12.dp, fontSize = 13f,
+                            modifier = Modifier.width(52.dp),
+                            height = 40.dp, radius = 12.dp, fontSize = 12.5f,
                             shadowDepth = 3.dp, pressDepth = 2.dp
                         )
                     }
@@ -3911,53 +3951,29 @@ private fun ResultsScreen(
                         fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
                     )
                 }
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listOf("همه", "عالی", "خوب", "متوسط").forEach { quality ->
-                        val active = qualityFilter == quality
-                        TactileButton(
-                            text = quality,
-                            background = if (active) PrimaryBg else palette.softBg,
-                            lip = if (active) PrimaryLip else palette.softBorder,
-                            textColor = if (active) Color.White else palette.softText,
-                            onClick = { qualityFilter = quality },
-                            modifier = Modifier.width(76.dp),
-                            height = 44.dp, radius = 999.dp, fontSize = 13f,
-                            shadowDepth = 3.dp, pressDepth = 2.dp
-                        )
-                    }
-                    Text(
-                        "مرتب‌سازی:",
-                        fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.muted,
-                        modifier = Modifier.padding(top = 12.dp)
-                    )
-                    TactileButton(
-                        text = "امتیاز",
-                        background = if (!sortByPing) PrimaryBg else palette.softBg,
-                        lip = if (!sortByPing) PrimaryLip else palette.softBorder,
-                        textColor = if (!sortByPing) Color.White else palette.softText,
-                        onClick = { sortByPing = false },
-                        modifier = Modifier.width(76.dp),
-                        height = 44.dp, radius = 999.dp, fontSize = 13f,
-                        shadowDepth = 3.dp, pressDepth = 2.dp
-                    )
-                    TactileButton(
-                        text = "پینگ",
-                        background = if (sortByPing) PrimaryBg else palette.softBg,
-                        lip = if (sortByPing) PrimaryLip else palette.softBorder,
-                        textColor = if (sortByPing) Color.White else palette.softText,
-                        onClick = { sortByPing = true },
-                        modifier = Modifier.width(76.dp),
-                        height = 44.dp, radius = 999.dp, fontSize = 13f,
-                        shadowDepth = 3.dp, pressDepth = 2.dp
-                    )
+                    listOf("همه" to 52.dp, "عالی" to 52.dp, "خوب" to 52.dp, "متوسط" to 66.dp)
+                        .forEach { (quality, chipWidth) ->
+                            val active = qualityFilter == quality
+                            TactileButton(
+                                text = quality,
+                                background = if (active) PrimaryBg else palette.softBg,
+                                lip = if (active) PrimaryLip else palette.softBorder,
+                                textColor = if (active) Color.White else palette.softText,
+                                onClick = { qualityFilter = quality },
+                                modifier = Modifier.width(chipWidth),
+                                height = 38.dp, radius = 999.dp, fontSize = 12.5f,
+                                shadowDepth = 3.dp, pressDepth = 2.dp
+                            )
+                        }
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     TactileButton(
@@ -3966,8 +3982,8 @@ private fun ResultsScreen(
                         lip = if (favoritesOnly) PrimaryLip else palette.softBorder,
                         textColor = if (favoritesOnly) Color.White else palette.softText,
                         onClick = { favoritesOnly = !favoritesOnly },
-                        modifier = Modifier.width(150.dp),
-                        height = 44.dp, radius = 999.dp, fontSize = 13f,
+                        modifier = Modifier.width(132.dp),
+                        height = 38.dp, radius = 999.dp, fontSize = 12.5f,
                         shadowDepth = 3.dp, pressDepth = 2.dp
                     )
                     if (hasDomainResults || domainOnly) {
@@ -3977,13 +3993,13 @@ private fun ResultsScreen(
                             lip = if (domainOnly) PrimaryLip else palette.softBorder,
                             textColor = if (domainOnly) Color.White else palette.softText,
                             onClick = { domainOnly = !domainOnly },
-                            modifier = Modifier.width(160.dp),
-                            height = 44.dp, radius = 999.dp, fontSize = 13f,
+                            modifier = Modifier.width(154.dp),
+                            height = 38.dp, radius = 999.dp, fontSize = 12.5f,
                             shadowDepth = 3.dp, pressDepth = 2.dp
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     OutlinedTextField(
                         value = search,
@@ -4020,7 +4036,7 @@ private fun ResultsScreen(
                             domainOnly = false
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        height = 44.dp, radius = 12.dp, fontSize = 13f,
+                        height = 40.dp, radius = 12.dp, fontSize = 12.5f,
                         shadowDepth = 3.dp, pressDepth = 2.dp
                     )
                 }
