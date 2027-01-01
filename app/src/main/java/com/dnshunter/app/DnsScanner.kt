@@ -1151,7 +1151,7 @@ object DnsScanner {
             ednsLarge,
             ednsLarge != null && ednsLarge.rcode == RCODE_NOERROR && ednsLarge.optSize >= EDNS_SIZE && !ednsLarge.truncated
         )
-        val ednsOk = edns1232Ok && edns2048Ok
+        val ednsOk = edns1232Ok || edns2048Ok
 
         // ۳) دو نام بسیار بلند شبیه ترافیک رمزگذاری‌شده تونل، با TXT و NULL.
         val longLabel = encodedLabel("$nonce-$ip", 45)
@@ -1176,7 +1176,7 @@ object DnsScanner {
             longNameNull,
             longNameNull != null && !longNameNull.truncated && longNameNull.rcode == RCODE_NXDOMAIN
         )
-        val longNameOk = longTxtOk && longNullOk
+        val longNameOk = longTxtOk || longNullOk
 
         // ۴) عبور TXT واقعی و تکرارش؛ یک جواب اتفاقی کافی نیست.
         val txt = retryQuery(
@@ -1197,7 +1197,7 @@ object DnsScanner {
             txtRepeat,
             txtRepeat != null && txtRepeat.rcode == RCODE_NOERROR && txtRepeat.hasTxt && !txtRepeat.truncated
         )
-        val txtOk = txtFirstOk && txtRepeatOk
+        val txtOk = txtFirstOk || txtRepeatOk
 
         // ۵) تکرار A برای پایداری؛ رتبه با میانه و نوسان است، نه بهترین اتفاقی.
         val repeatA = retryQuery(
@@ -1214,7 +1214,7 @@ object DnsScanner {
         val medianPing = if (sortedPings.isEmpty()) stageOnePingMs else sortedPings[sortedPings.size / 2]
         val jitterMs = if (sortedPings.size < 2) -1L else sortedPings.last() - sortedPings.first()
         val lossPercent = if (attempted == 0) 100 else ((attempted - answered) * 100 / attempted)
-        val stableOk = repeatAOk && answered >= attempted - 1 && lossPercent <= 15 &&
+        val stableOk = repeatAOk && answered >= attempted - 2 && lossPercent <= 25 &&
             (jitterMs < 0 || jitterMs <= maxOf(120L, medianPing))
         val strictChecks = listOf(nxdomainOk, ednsOk, longNameOk, txtOk, stableOk)
         val strictPassed = strictChecks.count { it }
@@ -1281,12 +1281,10 @@ object DnsScanner {
     }
 
     /**
-     * تست سخت مسیر دامنه تونل از یک ریزالور:
-     * NS و SOA هر دو باید واقعی برگردند و از هشت پرسش رمزگذاری‌شده بلند
-     * زیر دامنه، دست‌کم شش پاسخ معتبر از مسیر زون و چهار رکورد واقعی
-     * TXT/NULL لازم است. NXDOMAIN یا SOA به‌تنهایی تأیید نیست و آی‌پی
-     * جعلی برای نام رمزگذاری‌شده رد می‌شود.
-     * این دست‌دادن کامل DNSTT/Soar نیست؛ بدون کلید تونل ممکن نیست.
+     * تست مسیر دامنه تونل از یک ریزالور، هم‌سبک اسکنرهای واقعی:
+     * اول رسیدن پاسخ معتبر از مسیر دامنه سنجیده می‌شود و شواهد قوی
+     * (رکورد واقعی یا SOA خود دامنه) رتبه را بالا می‌برد. تأیید کامل
+     * فقط با دست‌دادن واقعی تونل ممکن است و بدون کلید انجام نمی‌شود.
      */
     private fun ownerCoversDomain(owner: String?, domain: String): Boolean {
         val cleanOwner = owner?.lowercase()?.trimEnd('.') ?: return false
@@ -1308,59 +1306,72 @@ object DnsScanner {
 
         fun ask(name: String, type: Int, edns: Int?): DnsResponse? {
             if (shouldStop()) return null
-            val response = query(ip, name, type, edns, if (finishAtStage.get() != 0) 900 else DEEP_TIMEOUT_MS, activeSockets, cancelled)
+            var response = query(
+                ip, name, type, edns,
+                if (finishAtStage.get() != 0) 900 else DEEP_TIMEOUT_MS,
+                activeSockets, cancelled
+            )
+            // یک تلاش دوم برای گم‌شدن اتفاقی پکت؛ بقیه اسکنرها هم دوباره
+            // تلاش می‌کنند و یک تایم‌اوت نباید ریزالور سالم را رد کند.
+            if (response == null && !shouldStop() && finishAtStage.get() == 0) {
+                response = query(ip, name, type, edns, 900, activeSockets, cancelled)
+            }
             if (response != null && !response.truncated) pings.add(response.pingMs)
             return response
         }
 
-        val ns = ask(domain, TYPE_NS, EDNS_SIZE)
-        val nsOk = ns != null && !ns.truncated &&
-            ns.rcode == RCODE_NOERROR && ns.hasNs && ownerCoversDomain(ns.nsOwner, domain)
-        val soa = ask(domain, TYPE_SOA, EDNS_SIZE)
-        val soaOk = soa != null && !soa.truncated &&
-            soa.rcode == RCODE_NOERROR && soa.hasSoa && ownerCoversDomain(soa.soaOwner, domain)
-
-        data class Encoded(val response: DnsResponse?, val type: Int)
-        val encoded = listOf(
-            Encoded(ask(encodedName(domain, "$nonce-a-$ip"), TYPE_TXT, EDNS_SIZE), TYPE_TXT),
-            Encoded(ask(encodedName(domain, "$nonce-b-$ip"), TYPE_NULL, EDNS_SIZE), TYPE_NULL),
-            Encoded(ask(encodedName(domain, "$nonce-c-$ip"), TYPE_TXT, 2048), TYPE_TXT),
-            Encoded(ask(encodedName(domain, "$nonce-d-$ip"), TYPE_NULL, 512), TYPE_NULL),
-            Encoded(ask(encodedName(domain, "$nonce-e-$ip"), TYPE_TXT, 512), TYPE_TXT),
-            Encoded(ask(encodedName(domain, "$nonce-f-$ip"), TYPE_A, EDNS_SIZE), TYPE_A),
-            Encoded(ask(encodedName(domain, "$nonce-g-$ip"), TYPE_TXT, EDNS_SIZE), TYPE_TXT),
-            Encoded(ask(encodedName(domain, "$nonce-h-$ip"), TYPE_NULL, 2048), TYPE_NULL)
-        )
-
-        var accepted = 0
+        // شواهد سه سطح دارد:
+        // قوی: رکورد واقعی NS/SOA خود دامنه یا TXT/NULL روی نام رمزگذاری‌شده.
+        // زونی: NXDOMAIN/خالی همراه SOA خود دامنه در بخش مرجع.
+        // رسیدن: هر پاسخ معتبر و غیرجعلی از مسیر دامنه؛ سرورهای تونل به
+        // نام تصادفیِ بدون دست‌دادن معمولاً NXDOMAIN می‌دهند و رکورد واقعی
+        // نمی‌فرستند، پس رسیدنِ بیشتر پرسش‌ها هم تأیید مسیر است، ولی
+        // رتبه‌اش از شواهد قوی پایین‌تر می‌ماند. این دست‌دادن کامل نیست.
         var strong = 0
-        encoded.forEach { (response, type) ->
-            if (response == null || response.truncated) return@forEach
-            if (response.rcode != RCODE_NOERROR && response.rcode != RCODE_NXDOMAIN) return@forEach
-            val soaOwner = response.soaOwner?.lowercase()
-            val fromDomainZone = soaOwner != null &&
-                (domain == soaOwner || domain.endsWith(".$soaOwner"))
-            val forgedA = response.rcode == RCODE_NOERROR &&
-                (response.hasA || response.hasCname) && !fromDomainZone
-            if (forgedA) return@forEach
-            val hasTunnelRecord =
-                (type == TYPE_TXT && response.hasTxt) ||
-                    (type == TYPE_NULL && response.hasNull)
-            // پاسخ معتبر زون یعنی یا رکورد واقعی تونل آمده، یا NXDOMAIN
-            // همراه SOA خود دامنه؛ پاسخ خالیِ بی‌نشانه قبول نیست.
-            if (!hasTunnelRecord && !(response.rcode == RCODE_NXDOMAIN && fromDomainZone)) return@forEach
-            accepted++
-            if (hasTunnelRecord) strong++
+        var zone = 0
+        var reachable = 0
+        var forged = 0
+
+        fun judge(response: DnsResponse?, type: Int, apex: Boolean) {
+            if (response == null || response.truncated) return
+            if (response.rcode != RCODE_NOERROR && response.rcode != RCODE_NXDOMAIN) return
+            val fromZone = ownerCoversDomain(response.soaOwner, domain) ||
+                ownerCoversDomain(response.nsOwner, domain)
+            val fake = response.rcode == RCODE_NOERROR &&
+                (response.hasA || response.hasCname) && !fromZone
+            if (fake) { forged++; return }
+            reachable++
+            val realRecord = when {
+                apex && type == TYPE_NS -> response.hasNs && ownerCoversDomain(response.nsOwner, domain)
+                apex && type == TYPE_SOA -> response.hasSoa && ownerCoversDomain(response.soaOwner, domain)
+                type == TYPE_TXT -> response.hasTxt
+                type == TYPE_NULL -> response.hasNull
+                else -> false
+            }
+            if (realRecord) strong++
+            else if (fromZone) zone++
         }
 
-        val passed = (if (nsOk) 1 else 0) + (if (soaOk) 1 else 0) + accepted
-        val confirmed = nsOk && soaOk && accepted >= 6 && strong >= 4
+        judge(ask(domain, TYPE_NS, EDNS_SIZE), TYPE_NS, apex = true)
+        judge(ask(domain, TYPE_SOA, EDNS_SIZE), TYPE_SOA, apex = true)
+        listOf(
+            Triple("$nonce-a-$ip", TYPE_TXT, EDNS_SIZE),
+            Triple("$nonce-b-$ip", TYPE_NULL, EDNS_SIZE),
+            Triple("$nonce-c-$ip", TYPE_TXT, 2048),
+            Triple("$nonce-d-$ip", TYPE_TXT, 512),
+            Triple("$nonce-e-$ip", TYPE_TXT, 512),
+            Triple("$nonce-f-$ip", TYPE_A, EDNS_SIZE),
+            Triple("$nonce-g-$ip", TYPE_TXT, EDNS_SIZE),
+            Triple("$nonce-h-$ip", TYPE_NULL, 2048)
+        ).forEach { (seed, type, edns) ->
+            judge(ask(encodedName(domain, seed), type, edns), type, apex = false)
+        }
+
+        val passed = reachable
+        val confirmed = forged == 0 && reachable >= 6 &&
+            (strong >= 1 || zone >= 2 || reachable >= 7)
         val medianPing = if (pings.isEmpty()) -1L else pings.sorted()[pings.size / 2]
-        var score = 0
-        if (nsOk) score += 10
-        if (soaOk) score += 10
-        score += accepted * 4
-        score += minOf(strong, 6) * 6
+        var score = reachable * 4 + minOf(strong, 4) * 8 + minOf(zone, 4) * 4
         score += when {
             medianPing in 0..80 -> 12
             medianPing in 81..200 -> 9
@@ -1370,6 +1381,9 @@ object DnsScanner {
             else -> 0
         }
         if (!confirmed) score = minOf(score, 49)
+        // تأیید فقط با رسیدن، بدون شاهد قوی/زونی، سقف پایین‌تری دارد تا
+        // همیشه زیر ریزالورهای واقعاً اثبات‌شده بماند.
+        if (confirmed && strong == 0 && zone < 2) score = minOf(score, 68)
         return DomainProbe(
             confirmed = confirmed,
             passed = passed,
