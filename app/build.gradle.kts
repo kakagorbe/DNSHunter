@@ -1,3 +1,4 @@
+import java.awt.Color
 import java.awt.RenderingHints
 import java.awt.image.BufferedImage
 import java.io.File
@@ -122,7 +123,7 @@ abstract class GenerateIconTask : DefaultTask() {
         val g = out.createGraphics()
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
         if (backgroundRgb != null) {
-            g.color = java.awt.Color(backgroundRgb)
+            g.color = Color(backgroundRgb)
             g.fillRect(0, 0, canvas, canvas)
         }
         val offsetX = (canvas - inner) / 2 + (canvas * shiftX).toInt()
