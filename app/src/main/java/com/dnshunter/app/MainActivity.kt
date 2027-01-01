@@ -3739,8 +3739,39 @@ private fun ScanScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(9.dp))
+        Spacer(modifier = Modifier.height(if (scanning) 6.dp else 9.dp))
 
+        if (scanning) {
+            // حین اسکن کارت شبکه فقط یک نوار باریک خلاصه است تا لیست زنده دیده شود؛
+            // جزئیات و تست معروف‌ها بعد از اسکن برمی‌گردند.
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(palette.card, RoundedCornerShape(12.dp))
+                    .border(1.dp, palette.cardBorder, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    "وضعیت شبکه: " + when {
+                        checkingNetwork -> "در حال بررسی…"
+                        networkCheck == null -> "بررسی نشده"
+                        else -> {
+                            val check = networkCheck
+                            (if (check.udp53Ok) "راه اسکن باز است ✓" else "راه اسکن بسته است یا جواب نمی‌دهد ⚠") +
+                                " · " + when (check.hijackState) {
+                                    "clean" -> "جواب جعلی دیده نشد ✓"
+                                    "suspicious" -> "جواب جعلی مشکوک است ⚠"
+                                    else -> "جواب جعلی معلوم نشد"
+                                }
+                        }
+                    },
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = palette.muted,
+                    maxLines = 1
+                )
+            }
+        } else {
         PanelCard(modifier = Modifier.fillMaxWidth()) {
             Column {
                 Row(
@@ -3883,6 +3914,7 @@ private fun ScanScreen(
                     }
                 }
             }
+        }
         }
 
         PanelCard(modifier = Modifier.fillMaxWidth()) {
