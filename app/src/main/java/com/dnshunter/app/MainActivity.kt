@@ -705,7 +705,17 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private fun fa(value: Number): String = fa(value.toString())
+/** خلاصه ساده وارد کردن لیست برای کاربر. */
+private fun importSummary(parsed: DnsScanner.ImportResult, verb: String): String {
+    val parts = mutableListOf("${fa(parsed.ips.size)} ریزالور $verb؛ اسکن بعدی روی همین‌ها است")
+    if (parsed.rangeCount > 0) parts.add("${fa(parsed.rangeCount)} رنج باز شد")
+    if (parsed.skippedPrivate > 0) parts.add("${fa(parsed.skippedPrivate)} آی‌پی خصوصی رد شد")
+    if (parsed.skippedPort > 0) parts.add("${fa(parsed.skippedPort)} پورت غیر ۵۳ رد شد")
+    if (parsed.truncated) parts.add("رنج خیلی بزرگ بود و تا سقف ${fa(DnsScanner.MAX_IMPORTED)} بریده شد")
+    return parts.joinToString("؛ ")
+}
+
+fun fa(value: Number): String = fa(value.toString())
 
 /** درصد با جداکننده جهت متن؛ عدد فارسی و ٪ در چیدمان راست‌به‌چپ جابه‌جا یا گم نمی‌شوند. */
 private fun faPercent(value: Number): String = "\u2066${fa(value)}٪\u2069"
@@ -1481,13 +1491,22 @@ private fun DnsHunterApp(
     ) { uri ->
         if (uri != null) {
             try {
-                val text = context.contentResolver.openInputStream(uri)
-                    ?.bufferedReader()?.use { it.readText() }.orEmpty()
-                val ips = DnsScanner.parseIps(text)
+                val text = context.contentResolver.openInputStream(uri)?.use { input ->
+                    val buf = ByteArray(2_000_000)
+                    var total = 0
+                    while (total < buf.size) {
+                        val n = input.read(buf, total, buf.size - total)
+                        if (n < 0) break
+                        total += n
+                    }
+                    String(buf, 0, total, Charsets.UTF_8)
+                }.orEmpty()
+                val parsed = DnsScanner.parseImport(text)
+                val ips = parsed.ips
                 if (ips.isEmpty()) {
                     Toast.makeText(
                         context,
-                        "توی این فایل آی‌پی درستی پیدا نشد؛ فایل txt لیست ریزالور را انتخاب کن",
+                        "توی این فایل آی‌پی درستی پیدا نشد؛ فایل txt یا csv یا json لیست ریزالور را انتخاب کن",
                         Toast.LENGTH_LONG
                     ).show()
                 } else {
@@ -1495,7 +1514,7 @@ private fun DnsHunterApp(
                     Store.saveCustomResolvers(context, ips)
                     Toast.makeText(
                         context,
-                        "${fa(ips.size)} ریزالور از فایل وارد شد؛ اسکن بعدی روی همین‌ها است",
+                        importSummary(parsed, "از فایل وارد شد"),
                         Toast.LENGTH_LONG
                     ).show()
                 }
@@ -2015,17 +2034,62 @@ private fun DnsHunterApp(
                     resolverCount = resolverCount,
                     customCount = customResolvers.size,
                     onImportCustom = { text ->
-                        val ips = DnsScanner.parseIps(text)
-                        if (ips.isEmpty()) {
-                            Toast.makeText(context, "آی‌پی درستی پیدا نشد", Toast.LENGTH_SHORT).show()
+                        val trimmed = text.trim()
+                        if (trimmed.startsWith("https://") && !trimmed.contains(' ') &&
+                            !trimmed.contains('\n')
+                        ) {
+                            // نشانی اینترنتی لیست: فقط https و با سقف حجم خوانده می‌شود.
+                            Toast.makeText(context, "در حال گرفتن لیست از نشانی…", Toast.LENGTH_SHORT).show()
+                            scope.launch {
+                                val parsed = withContext(Dispatchers.IO) {
+                                    try {
+                                        val conn = java.net.URL(trimmed).openConnection()
+                                            as java.net.HttpURLConnection
+                                        conn.connectTimeout = 15000
+                                        conn.readTimeout = 20000
+                                        conn.instanceFollowRedirects = true
+                                        val body = conn.inputStream.use { input ->
+                                            val buf = ByteArray(2_000_000)
+                                            var total = 0
+                                            while (total < buf.size) {
+                                                val n = input.read(buf, total, buf.size - total)
+                                                if (n < 0) break
+                                                total += n
+                                            }
+                                            String(buf, 0, total, Charsets.UTF_8)
+                                        }
+                                        DnsScanner.parseImport(body)
+                                    } catch (e: Exception) {
+                                        null
+                                    }
+                                }
+                                if (parsed == null || parsed.ips.isEmpty()) {
+                                    Toast.makeText(
+                                        context,
+                                        "از این نشانی لیستی خوانده نشد؛ نشانی مستقیم فایل txt را بزن",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                } else {
+                                    customResolvers = parsed.ips
+                                    Store.saveCustomResolvers(context, parsed.ips)
+                                    Toast.makeText(
+                                        context, importSummary(parsed, "از نشانی وارد شد"),
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            }
                         } else {
-                            customResolvers = ips
-                            Store.saveCustomResolvers(context, ips)
-                            Toast.makeText(
-                                context,
-                                "${fa(ips.size)} ریزالور وارد شد؛ اسکن بعدی روی همین‌ها است",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            val parsed = DnsScanner.parseImport(text)
+                            if (parsed.ips.isEmpty()) {
+                                Toast.makeText(context, "آی‌پی درستی پیدا نشد", Toast.LENGTH_SHORT).show()
+                            } else {
+                                customResolvers = parsed.ips
+                                Store.saveCustomResolvers(context, parsed.ips)
+                                Toast.makeText(
+                                    context, importSummary(parsed, "وارد شد"),
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
                         }
                     },
                     onClearCustom = {
@@ -2039,7 +2103,7 @@ private fun DnsHunterApp(
                     updatingList = updatingList,
                     listUpdatedAt = listUpdatedAt,
                     onImportFile = {
-                        importFileLauncher.launch(arrayOf("text/plain", "text/*", "*/*"))
+                        importFileLauncher.launch(arrayOf("text/plain", "text/csv", "application/json", "text/*", "*/*"))
                     },
                     onOpenGuide = { showGuide = true },
                     bigUi = bigUi,
@@ -3904,7 +3968,7 @@ private fun SettingsScreen(
                             if (customCount > 0) {
                                 "الان لیست خودت فعال است: ${fa(customCount)} ریزالور."
                             } else {
-                                "آی‌پی‌ها را از برنامه‌های دیگر کپی و اینجا بچسبان؛ اسکن بعدی فقط روی همان‌ها است."
+                                "آی‌پی، رنج مثل 185.51.200.0/24 یا 1.2.3.1-50، لیست CSV و JSON یا نشانی https فایل لیست را بچسبان؛ اسکن بعدی فقط روی همان‌ها است."
                             },
                             fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
                         )
@@ -3913,7 +3977,7 @@ private fun SettingsScreen(
                             OutlinedTextField(
                                 value = importText,
                                 onValueChange = { importText = it },
-                                placeholder = { Text("1.1.1.1\n8.8.8.8") },
+                                placeholder = { Text("1.1.1.1\n185.51.200.0/24\n8.8.8.8:53") },
                                 modifier = Modifier.fillMaxWidth().height(84.dp),
                                 shape = RoundedCornerShape(12.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
@@ -3927,9 +3991,30 @@ private fun SettingsScreen(
                                 )
                             )
                         }
+                        if (importText.isNotBlank()) {
+                            val preview = remember(importText) {
+                                if (importText.trim().startsWith("https://")) null
+                                else DnsScanner.parseImport(importText)
+                            }
+                            Spacer(modifier = Modifier.height(5.dp))
+                            Text(
+                                when {
+                                    preview == null -> "نشانی اینترنتی است؛ با زدن وارد کردن خوانده می‌شود."
+                                    preview.ips.isEmpty() -> "هنوز آی‌پی درستی پیدا نشده."
+                                    else -> buildString {
+                                        append("${fa(preview.ips.size)} ریزالور آماده وارد شدن است")
+                                        if (preview.rangeCount > 0) append("؛ ${fa(preview.rangeCount)} رنج باز می‌شود")
+                                        if (preview.skippedPrivate > 0) append("؛ ${fa(preview.skippedPrivate)} خصوصی رد می‌شود")
+                                        if (preview.truncated) append("؛ رنج بزرگ تا سقف ${fa(DnsScanner.MAX_IMPORTED)} بریده می‌شود")
+                                    }
+                                },
+                                fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                                color = palette.muted
+                            )
+                        }
                         Spacer(modifier = Modifier.height(7.dp))
                         TactileButton(
-                            text = "وارد کردن از فایل txt",
+                            text = "وارد کردن از فایل txt / csv / json",
                             background = palette.softBg,
                             lip = palette.softBorder,
                             textColor = palette.softText,
@@ -4013,7 +4098,7 @@ private fun SettingsScreen(
             listOf(
                 "ظاهر برنامه را خودکار، روشن یا تیره کن؛ «فونت و دکمه بزرگ» خواندن و زدن را راحت‌تر می‌کند.",
                 "دامنه تونل اختیاری است و بیشتر کاربرها ندارند؛ خالی بماند اسکن عمومی کار می‌کند. اگر کانفیگت دامنه داده همان را بچسبان تا تست وابسته به دامنه‌ات شود، نه دامنه‌هایی مثل google.com.",
-                "لیست ریزالورها را از اینترنت به‌روز کن یا لیست خودت را از فایل txt و چسباندن وارد کن؛ «پاک کردن لیست من» تو را به لیست پیش‌فرض برمی‌گرداند.",
+                "لیست ریزالورها را از اینترنت به‌روز کن یا لیست خودت را با چسباندن، رنج آی‌پی، فایل txt/csv/json یا نشانی https وارد کن؛ «پاک کردن لیست من» تو را به لیست پیش‌فرض برمی‌گرداند.",
                 "از تاریخچه و علاقه‌مندی‌ها پشتیبان بگیر تا با عوض کردن گوشی برشان گردانی؛ «راهنمای شروع» هم آموزش اولین اجرا را دوباره نشان می‌دهد."
             )
         )

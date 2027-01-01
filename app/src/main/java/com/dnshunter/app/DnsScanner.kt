@@ -113,13 +113,132 @@ object DnsScanner {
         }
     }
 
+    /** نتیجه خواندن لیست واردشده؛ برای پیش‌نمایش و هشدار ساده به کاربر. */
+    data class ImportResult(
+        val ips: List<String>,
+        val rangeCount: Int = 0,
+        val skippedPrivate: Int = 0,
+        val skippedPort: Int = 0,
+        val truncated: Boolean = false
+    )
+
+    /** سقف امن گوشی؛ رنج بزرگ‌تر بریده و به کاربر گفته می‌شود. */
+    const val MAX_IMPORTED = 50000
+
+    /**
+     * لیست واردشده را از هر قالبی می‌خواند: آی‌پی تکی، رنج CIDR مثل
+     * 185.51.200.0/24، رنج خط تیره 1.2.3.1-1.2.3.50 یا کوتاه 1.2.3.1-50،
+     * آی‌پی:53، جداکننده کاما/نقطه‌ویرگول/فاصله/خط، کامنت # و //،
+     * متن CSV و JSON، ارقام فارسی و عربی. ایده قالب‌ها از findns و
+     * StormDNS و Unbar و dnscan؛ کد از خودمان است. آی‌پی خصوصی و
+     * رزروشده و پورت غیر ۵۳ رد می‌شود و تکراری‌ها حذف می‌شوند.
+     */
+    fun parseImport(raw: String): ImportResult {
+        var text = raw.map { ch ->
+            when (ch) {
+                in '۰'..'۹' -> '0' + (ch - '۰')
+                in '٠'..'٩' -> '0' + (ch - '٠')
+                '٫', '۔' -> '.'
+                '،' -> ','
+                '؛' -> ';'
+                else -> ch
+            }
+        }.joinToString("")
+        text = text.lineSequence().joinToString("\n") { line ->
+            var out = line.substringBefore('#')
+            val idx = out.indexOf("//")
+            if (idx == 0 || (idx > 0 && out[idx - 1].isWhitespace())) {
+                out = out.substring(0, idx)
+            }
+            out
+        }
+        val ip = """(?:\d{1,3}\.){3}\d{1,3}"""
+        val token = Regex(
+            """($ip)\s*/\s*(\d{1,2})|($ip)\s*-\s*($ip)|($ip)\s*-\s*(\d{1,3})(?!\d|\.)|($ip)\s*:\s*(\d{1,5})|($ip)"""
+        )
+        val found = LinkedHashSet<String>()
+        var ranges = 0
+        var skippedPrivate = 0
+        var skippedPort = 0
+        var truncated = false
+
+        fun addOne(value: Long) {
+            if (found.size >= MAX_IMPORTED) { truncated = true; return }
+            if (isPrivateOrReserved(value)) { skippedPrivate++; return }
+            found.add(longToIp(value))
+        }
+        fun addRange(start: Long, end: Long) {
+            if (end < start) return
+            ranges++
+            var v = start
+            var steps = 0L
+            while (v <= end) {
+                if (found.size >= MAX_IMPORTED || steps > MAX_IMPORTED * 2L) {
+                    truncated = true; return
+                }
+                addOne(v)
+                v++
+                steps++
+            }
+        }
+
+        for (m in token.findAll(text)) {
+            val g = m.groupValues
+            when {
+                g[1].isNotEmpty() -> {
+                    val base = ipToLong(g[1]) ?: continue
+                    val prefix = g[2].toIntOrNull() ?: continue
+                    if (prefix !in 0..32) continue
+                    val size = 1L shl (32 - prefix)
+                    val network = base and (0xFFFFFFFFL shl (32 - prefix)) and 0xFFFFFFFFL
+                    if (prefix <= 30) addRange(network + 1, network + size - 2)
+                    else addRange(network, network + size - 1)
+                }
+                g[3].isNotEmpty() -> {
+                    val a = ipToLong(g[3]) ?: continue
+                    val b = ipToLong(g[4]) ?: continue
+                    addRange(minOf(a, b), maxOf(a, b))
+                }
+                g[5].isNotEmpty() -> {
+                    val a = ipToLong(g[5]) ?: continue
+                    val last = g[6].toIntOrNull() ?: continue
+                    if (last !in 0..255) continue
+                    val b = (a and 0xFFFFFF00L) or last.toLong()
+                    addRange(minOf(a, b), maxOf(a, b))
+                }
+                g[7].isNotEmpty() -> {
+                    val a = ipToLong(g[7]) ?: continue
+                    if (g[8].toIntOrNull() == 53) addOne(a) else skippedPort++
+                }
+                g[9].isNotEmpty() -> {
+                    val a = ipToLong(g[9]) ?: continue
+                    addOne(a)
+                }
+            }
+            if (truncated && found.size >= MAX_IMPORTED) break
+        }
+        return ImportResult(found.toList(), ranges, skippedPrivate, skippedPort, truncated)
+    }
+
+    private fun ipToLong(value: String): Long? {
+        if (!isValidIpv4(value)) return null
+        return value.split(".").fold(0L) { acc, part -> (acc shl 8) or part.toLong() }
+    }
+
+    private fun longToIp(value: Long): String =
+        listOf(24, 16, 8, 0).joinToString(".") { ((value shr it) and 0xFF).toString() }
+
+    private fun isPrivateOrReserved(value: Long): Boolean {
+        val a = (value shr 24) and 0xFF
+        val b = (value shr 16) and 0xFF
+        return a == 0L || a == 10L || a == 127L || a >= 224L ||
+            (a == 169L && b == 254L) || (a == 172L && b in 16L..31L) ||
+            (a == 192L && b == 168L) || (a == 100L && b in 64L..127L) ||
+            (a == 192L && b == 0L) || (a == 198L && (b == 18L || b == 19L))
+    }
+
     /** آی‌پی‌های معتبر را از هر متنی بیرون می‌کشد؛ تکراری‌ها حذف می‌شوند. */
-    fun parseIps(text: String): List<String> =
-        Regex("""\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b""").findAll(text)
-            .map { it.value }
-            .filter { isValidIpv4(it) }
-            .distinct()
-            .toList()
+    fun parseIps(text: String): List<String> = parseImport(text).ips
 
     fun isValidDomain(value: String): Boolean {
         val domain = value.trim().lowercase().removePrefix("https://")
