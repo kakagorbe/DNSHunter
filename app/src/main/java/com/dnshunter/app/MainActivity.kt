@@ -27,7 +27,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -60,6 +62,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -93,6 +96,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalDensity
@@ -644,6 +649,149 @@ private fun TactileButton(
                     textAlign = TextAlign.Center
                 )
             }
+        }
+    }
+}
+
+/**
+ * دکمه تریگر مربعی تاکتیلی فقط‌آیکون (نمونه ۲ انتخابی امین، نسخه بهتر):
+ * بدون متن، لبه پایینی تیره، فشار که خورد پایین می‌رود؛ نگه‌داشتن
+ * طولانی اسم فارسی‌اش را نشان می‌دهد و برای صفحه‌خوان هم برچسب دارد.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun IconTriggerButton(
+    description: String,
+    background: Color,
+    lip: Color,
+    iconColor: Color,
+    open: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    badgeCount: Int = 0,
+    enabled: Boolean = true,
+    icon: @Composable (Color) -> Unit
+) {
+    val bigUi = LocalBigUi.current
+    val context = LocalContext.current
+    val side = if (bigUi) 62.dp else 52.dp
+    val shadowDepth = 5.dp
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val shape = RoundedCornerShape(16.dp)
+    Box(
+        modifier = modifier
+            .size(width = side, height = side + shadowDepth)
+            .alpha(if (enabled) 1f else 0.55f)
+    ) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .size(side)
+                .background(lip, shape)
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .offset(y = if (pressed && enabled) 4.dp else 0.dp)
+                .size(side)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(background.copy(alpha = 0.92f), background)
+                    ),
+                    shape
+                )
+                .border(2.dp, lip, shape)
+                .semantics { contentDescription = description }
+                .combinedClickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    enabled = enabled,
+                    onLongClickLabel = description,
+                    onLongClick = {
+                        Toast.makeText(context, description, Toast.LENGTH_SHORT).show()
+                    }
+                ) { onClick() },
+            contentAlignment = Alignment.Center
+        ) {
+            icon(iconColor)
+            // نقطه طلایی پایین دکمه یعنی بخشش باز است.
+            if (open) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 5.dp)
+                        .size(6.dp)
+                        .background(Gold, CircleShape)
+                )
+            }
+        }
+        if (badgeCount > 0) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 5.dp, y = (-5).dp)
+                    .size(20.dp)
+                    .background(Gold, CircleShape)
+                    .border(1.5.dp, NavyDeep, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = fa(badgeCount),
+                    color = NavyDeep,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Black,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+    }
+}
+
+/** آیکون فیلتر: سه خط لغزنده با دستگیره، برداری و بدون فایل. */
+@Composable
+private fun FilterSlidersIcon(color: Color) {
+    Canvas(modifier = Modifier.size(26.dp)) {
+        val stroke = size.width * 0.11f
+        val rows = listOf(0.24f, 0.5f, 0.76f)
+        val knobs = listOf(0.68f, 0.34f, 0.58f)
+        rows.forEachIndexed { i, y ->
+            drawLine(
+                color = color,
+                start = Offset(size.width * 0.12f, size.height * y),
+                end = Offset(size.width * 0.88f, size.height * y),
+                strokeWidth = stroke,
+                cap = androidx.compose.ui.graphics.StrokeCap.Round
+            )
+            drawCircle(
+                color = color,
+                radius = size.width * 0.13f,
+                center = Offset(size.width * knobs[i], size.height * y)
+            )
+            drawCircle(
+                color = PrimaryBg,
+                radius = size.width * 0.055f,
+                center = Offset(size.width * knobs[i], size.height * y)
+            )
+        }
+    }
+}
+
+/** آیکون گزینه‌ها: سه گره اشتراک با خط‌های وصل‌کننده. */
+@Composable
+private fun OptionsShareIcon(color: Color) {
+    Canvas(modifier = Modifier.size(26.dp)) {
+        val stroke = size.width * 0.10f
+        val left = Offset(size.width * 0.26f, size.height * 0.5f)
+        val top = Offset(size.width * 0.74f, size.height * 0.22f)
+        val bottom = Offset(size.width * 0.74f, size.height * 0.78f)
+        drawLine(color, left, top, strokeWidth = stroke)
+        drawLine(color, left, bottom, strokeWidth = stroke)
+        listOf(left, top, bottom).forEach { center ->
+            drawCircle(color = color, radius = size.width * 0.15f, center = center)
+        }
+        listOf(left, top, bottom).forEach { center ->
+            drawCircle(color = NavyDeep, radius = size.width * 0.06f, center = center)
         }
     }
 }
@@ -2441,58 +2589,56 @@ private fun ResultsScreen(
         }
         Spacer(modifier = Modifier.height(8.dp))
 
-        TactileButton(
-            text = "کپی ${fa(minOf(10, filtered.size))} بهترین",
-            background = SuccessBg,
-            lip = SuccessLip,
-            onClick = {
-                val best = filtered.sortedWith(
-                    compareByDescending<ResolverResult> { it.domainOk }
-                        .thenByDescending { it.score }
-                        .thenBy { it.pingMs }
-                ).take(10)
-                onCopyIps(
-                    best.map { it.ip },
-                    "${fa(best.size)} بهترین ریزالور کپی شد؛ در برنامه تونل بگذارشان"
-                )
-            },
-            modifier = Modifier.fillMaxWidth(),
-            enabled = filtered.isNotEmpty()
-        )
-        Spacer(modifier = Modifier.height(7.dp))
-
-        // دو تریگر کنار هم؛ باز شدن یکی، دیگری را می‌بندد تا صفحه شلوغ نشود.
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        // دکمه سبز اصلی و دو تریگر مربعی فقط‌آیکون کنارش؛ باز شدن یکی،
+        // دیگری را می‌بندد تا صفحه شلوغ نشود.
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalAlignment = Alignment.Top
+        ) {
             TactileButton(
-                text = "فیلترها" +
-                    (if (activeFilters > 0) " (${fa(activeFilters)} فعال)" else "") +
-                    if (filtersOpen) " ▲" else " ▼",
-                background = if (filtersOpen || activeFilters > 0) PrimaryBg else palette.softBg,
-                lip = if (filtersOpen || activeFilters > 0) PrimaryLip else palette.softBorder,
-                textColor = if (filtersOpen || activeFilters > 0) Color.White else palette.softText,
+                text = "کپی ${fa(minOf(10, filtered.size))} بهترین",
+                background = SuccessBg,
+                lip = SuccessLip,
+                onClick = {
+                    val best = filtered.sortedWith(
+                        compareByDescending<ResolverResult> { it.domainOk }
+                            .thenByDescending { it.score }
+                            .thenBy { it.pingMs }
+                    ).take(10)
+                    onCopyIps(
+                        best.map { it.ip },
+                        "${fa(best.size)} بهترین ریزالور کپی شد؛ در برنامه تونل بگذارشان"
+                    )
+                },
+                modifier = Modifier.weight(1f),
+                enabled = filtered.isNotEmpty()
+            )
+            IconTriggerButton(
+                description = "فیلترها" +
+                    if (activeFilters > 0) "، ${fa(activeFilters)} فیلتر فعال" else "",
+                background = PrimaryBg,
+                lip = PrimaryLip,
+                iconColor = Color.White,
+                open = filtersOpen,
+                badgeCount = activeFilters,
                 onClick = {
                     filtersOpen = !filtersOpen
                     if (filtersOpen) toolsOpen = false
                 },
-                modifier = Modifier.weight(1f),
-                height = 44.dp, radius = 12.dp, fontSize = 13f,
-                shadowDepth = 3.dp, pressDepth = 2.dp,
                 enabled = results.isNotEmpty() || favorites.isNotEmpty()
-            )
-            TactileButton(
-                text = "ابزارها" + if (toolsOpen) " ▲" else " ▼",
-                background = if (toolsOpen) PrimaryBg else palette.softBg,
-                lip = if (toolsOpen) PrimaryLip else palette.softBorder,
-                textColor = if (toolsOpen) Color.White else palette.softText,
+            ) { color -> FilterSlidersIcon(color) }
+            IconTriggerButton(
+                description = "گزینه‌ها",
+                background = if (toolsOpen) Gold else NavyDeep,
+                lip = WarningLip,
+                iconColor = if (toolsOpen) NavyDeep else Gold,
+                open = toolsOpen,
                 onClick = {
                     toolsOpen = !toolsOpen
                     if (toolsOpen) filtersOpen = false
                 },
-                modifier = Modifier.weight(1f),
-                height = 44.dp, radius = 12.dp, fontSize = 13f,
-                shadowDepth = 3.dp, pressDepth = 2.dp,
                 enabled = results.isNotEmpty() || favorites.isNotEmpty()
-            )
+            ) { color -> OptionsShareIcon(color) }
         }
 
         AnimatedVisibility(visible = filtersOpen) {
