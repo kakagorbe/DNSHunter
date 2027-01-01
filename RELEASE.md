@@ -67,12 +67,14 @@ jobs:
           DNSHUNTER_KEY_ALIAS: ${{ secrets.DNSHUNTER_KEY_ALIAS }}
           DNSHUNTER_KEY_PASSWORD: ${{ secrets.DNSHUNTER_KEY_PASSWORD }}
         run: gradle assembleRelease --no-daemon --stacktrace
+      - name: Rename APK
+        run: cp app/build/outputs/apk/release/app-release.apk DNSHunter-1.0.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: DNSHunter-1.0-Release-APK
-          path: app/build/outputs/apk/release/app-release.apk
+          name: DNSHunter-1.0
+          path: DNSHunter-1.0.apk
           if-no-files-found: error
 ```
 
-بعد از ساخت، APK را روی گوشی نصب و تست کن، سپس در GitHub یک Release
-با برچسب `v1.0` بساز و APK را به آن بچسبان.
+بعد از ساخت، فایل `DNSHunter-1.0.apk` را روی گوشی نصب و تست کن، سپس در
+GitHub یک Release با برچسب `v1.0` بساز و همان فایل را به آن بچسبان.
