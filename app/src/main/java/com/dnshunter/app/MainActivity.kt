@@ -4648,15 +4648,16 @@ private fun SettingsScreen(
                                 }
                             }
                             Spacer(modifier = Modifier.height(5.dp))
+                            val currentPreview = preview
                             Text(
                                 when {
-                                    preview == null -> "نشانی اینترنتی است؛ با زدن وارد کردن خوانده می‌شود."
-                                    preview.ips.isEmpty() -> "هنوز آی‌پی درستی پیدا نشده."
+                                    currentPreview == null -> "نشانی اینترنتی است؛ با زدن وارد کردن خوانده می‌شود."
+                                    currentPreview.ips.isEmpty() -> "هنوز آی‌پی درستی پیدا نشده."
                                     else -> buildString {
-                                        append("${fa(preview.ips.size)} ریزالور آماده وارد شدن است")
-                                        if (preview.rangeCount > 0) append("؛ ${fa(preview.rangeCount)} رنج باز می‌شود")
-                                        if (preview.skippedPrivate > 0) append("؛ ${fa(preview.skippedPrivate)} خصوصی رد می‌شود")
-                                        if (preview.truncated) append("؛ رنج بزرگ تا سقف ${fa(DnsScanner.MAX_IMPORTED)} بریده می‌شود")
+                                        append("${fa(currentPreview.ips.size)} ریزالور آماده وارد شدن است")
+                                        if (currentPreview.rangeCount > 0) append("؛ ${fa(currentPreview.rangeCount)} رنج باز می‌شود")
+                                        if (currentPreview.skippedPrivate > 0) append("؛ ${fa(currentPreview.skippedPrivate)} خصوصی رد می‌شود")
+                                        if (currentPreview.truncated) append("؛ رنج بزرگ تا سقف ${fa(DnsScanner.MAX_IMPORTED)} بریده می‌شود")
                                     }
                                 },
                                 fontSize = 11.sp, fontWeight = FontWeight.Bold,
