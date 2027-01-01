@@ -241,8 +241,8 @@ class ScanService : Service() {
                 context, R.layout.notification_scan,
                 title = "اسکن ریزالورها", text = text,
                 percent = safePercent,
-                actionLabel = "توقف اسکن", action = stopPending,
-                secondActionLabel = if (onFinishRequested != null) "پایان و نتیجه‌ها" else null,
+                actionLabel = "توقف", action = stopPending,
+                secondActionLabel = if (onFinishRequested != null) "پایان" else null,
                 secondAction = if (onFinishRequested != null) finishPending else null
             )
             return Notification.Builder(context, CHANNEL_ID)
@@ -259,7 +259,8 @@ class ScanService : Service() {
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false)
-                .setProgress(100, safePercent, safePercent == 0)
+                // نوار پیشرفت سیستم عمداً تنظیم نمی‌شود؛ نوار طلایی
+                // چیدمان سفارشی کافی است و دو نوار روی هم نمی‌افتند.
                 .build()
         }
 

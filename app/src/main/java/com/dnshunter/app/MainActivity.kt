@@ -717,8 +717,9 @@ private fun importSummary(parsed: DnsScanner.ImportResult, verb: String): String
 
 fun fa(value: Number): String = fa(value.toString())
 
-/** درصد با جداکننده جهت متن؛ عدد فارسی و ٪ در چیدمان راست‌به‌چپ جابه‌جا یا گم نمی‌شوند. */
-private fun faPercent(value: Number): String = "\u2066${fa(value)}٪\u2069"
+/** درصد فارسی: نشانه ٪ سمت راست عدد می‌نشیند (٪۶۱ در خواندن راست‌به‌چپ)؛
+ * جداکننده راست‌به‌چپ نمی‌گذارد گوشی ترتیب را برعکس نشان دهد. */
+private fun faPercent(value: Number): String = "\u2067٪${fa(value)}\u2069"
 
 private fun fa(value: String): String {
     val persian = "۰۱۲۳۴۵۶۷۸۹"
@@ -1362,7 +1363,7 @@ private fun notifyScanFinished(
             context, R.layout.notification_scan,
             title = if (partial) "اسکن زودتر به پایان رسید" else "اسکن به پایان رسید",
             text = text,
-            percent = -1, actionLabel = "دیدن نتیجه‌ها", action = pending
+            percent = -1, actionLabel = "نتیجه‌ها", action = pending
         )
         val notification = android.app.Notification.Builder(context, "scan_done")
             .setSmallIcon(R.drawable.ic_notification)
