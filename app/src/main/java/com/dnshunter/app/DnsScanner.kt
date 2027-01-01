@@ -449,13 +449,28 @@ object DnsScanner {
         return domain.trim().trim('"', '\'', ',', ';').trimEnd('.')
     }
 
+    /** طرح‌های لینک کانفیگ تونل‌های DNS شناخته‌شده. */
+    private val tunnelConfigSchemes = listOf(
+        "soar", "unbar", "slipnet", "dnst", "dnstt", "vaydns", "noizdns",
+        "slipstream", "masterdns", "stormdns", "cottendns", "whitedns",
+        "netmod", "iodine", "dns2tcp", "thefeed"
+    )
+
+    private val tunnelDomainKeys = listOf(
+        "domain", "domains", "zone", "zones", "tunnelDomain", "tunnel_domain",
+        "tunnelZone", "tunnel_zone", "serverDomain", "server_domain",
+        "dnsDomain", "dns_domain", "tunnelHost", "tunnel_host"
+    )
+
     /** ورودی شبیه کانفیگ کامل است، نه یک دامنه ساده که کاربر تایپ می‌کند. */
     fun looksLikeConfig(value: String): Boolean {
         val text = value.trim()
         val lower = text.lowercase()
-        return lower.contains("soar://") || lower.contains("unbar://") ||
-            text.contains('{') || text.contains("\"domain\"") ||
-            text.contains("\"zone\"") || text.length > 253
+        if (tunnelConfigSchemes.any { lower.contains("$it://") }) return true
+        if (text.contains('{') || text.length > 253) return true
+        return tunnelDomainKeys.any { key ->
+            Regex("""(?i)(?:^|[\s,{?&#\-])"?$key"?\s*[:=]""").containsMatchIn(text)
+        }
     }
 
     private fun decodeConfigPayload(payload: String): String? {
@@ -473,39 +488,118 @@ object DnsScanner {
         }
     }
 
+    private fun percentDecode(value: String): String {
+        if ('%' !in value) return value
+        return try {
+            java.net.URLDecoder.decode(value.replace("+", "%2B"), Charsets.UTF_8.name())
+        } catch (_: Exception) {
+            value
+        }
+    }
+
+    private fun firstDomainValue(value: String): String? {
+        val first = percentDecode(value.replace("\\/", "/"))
+            .split(Regex("""[\s,;]+""")).firstOrNull().orEmpty()
+        val domain = cleanPlainDomain(first)
+        return domain.takeIf { isValidPlainDomain(it) }
+    }
+
     /**
-     * دامنه تونل را از دامنه ساده، لینک soar/unbar یا JSON کانفیگ
-     * بیرون می‌کشد. فقط دامنه برگردانده می‌شود؛ خود کانفیگ و کلیدش
-     * هیچ‌جا ذخیره نمی‌شود.
+     * دامنه تونل را از دامنه ساده یا کانفیگ همه تونل‌های DNS بیرون می‌کشد:
+     * لینک‌های soar/unbar/slipnet/dnst/dnstt/vaydns/noizdns/slipstream/
+     * masterdns/stormdns/cottendns و مانند آن‌ها، چه دامنه در خود لینک باشد،
+     * چه در بخش Base64، JSON، TOML یا پارامترهای لینک. فقط دامنه برگردانده
+     * می‌شود؛ خود کانفیگ و کلیدش هیچ‌جا ذخیره نمی‌شود.
      */
     fun extractTunnelDomain(value: String): String? {
         val text = value.trim().take(200_000)
         if (text.isEmpty()) return null
 
-        val candidates = mutableListOf(text, text.replace("\\\"", "\""))
-        Regex("""(?i)(?:soar|unbar)://([A-Za-z0-9+/=_-]+)""")
-            .findAll(text.filterNot { it.isWhitespace() })
-            .forEach { match -> decodeConfigPayload(match.groupValues[1])?.let(candidates::add) }
-        // گاهی فقط بخش رمزگذاری‌شده کانفیگ کپی می‌شود، بدون soar:// یا unbar://.
-        if (!text.contains('{') && !text.contains(' ')) {
-            decodeConfigPayload(text)?.let(candidates::add)
+        val candidates = linkedSetOf(text, text.replace("\\\"", "\""))
+        val hostDomains = mutableListOf<String>()
+
+        // لینک‌ها ممکن است داخل متن یا داخل بخش رمزگذاری‌شده کانفیگ دیگری باشند؛
+        // چند دور بازشان می‌کنیم تا کانفیگ تو در تو هم دامنه‌اش پیدا شود.
+        repeat(3) {
+            val snapshot = candidates.toList()
+            for (candidate in snapshot) {
+                val compact = candidate.filterNot { it.isWhitespace() }
+                Regex("""(?i)\b([a-z][a-z0-9+.-]*)://([A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+)""")
+                    .findAll(compact)
+                    .forEach { match ->
+                        val scheme = match.groupValues[1].lowercase()
+                        val rest = match.groupValues[2].trimEnd(')', ']', '}', ',', ';')
+                        val beforeFragment = rest.substringBefore('#')
+                        val query = beforeFragment.substringAfter('?', "")
+                        val authorityAndPath = beforeFragment.substringBefore('?')
+                        val authority = authorityAndPath.substringBefore('/')
+
+                        // پارامتر دامنه در لینک، مثل masterdns://...?domains=t.example.com
+                        if (query.isNotEmpty()) candidates.add("?$query")
+
+                        // فرم میزبان‌دار، مثل dnst://t.example.com/dnstt/socks?...
+                        // یا masterdns://key@t.example.com?...؛ بخش Base64 نقطه ندارد
+                        // و به‌اشتباه دامنه گرفته نمی‌شود.
+                        if (scheme in tunnelConfigSchemes) {
+                            firstDomainValue(authority.substringAfterLast('@'))
+                                ?.let(hostDomains::add)
+                        }
+
+                        // فرم Base64-JSON و JSON درصدی، مثل soar/unbar/slipnet/
+                        // masterdns/stormdns/cottendns و dnst.
+                        val payload = percentDecode(authorityAndPath)
+                        decodeConfigPayload(payload)?.let(candidates::add)
+                        if (payload.contains('{')) candidates.add(payload)
+                    }
+
+                // گاهی فقط بخش رمزگذاری‌شده کانفیگ کپی می‌شود، بدون پیشوند لینک.
+                Regex("""[A-Za-z0-9+/=_-]{40,}""").findAll(candidate).forEach { match ->
+                    decodeConfigPayload(match.value)?.let { decoded ->
+                        if (decoded.contains('{') || decoded.contains("://") ||
+                            tunnelDomainKeys.any { decoded.contains(it, ignoreCase = true) }
+                        ) {
+                            candidates.add(decoded)
+                        }
+                    }
+                }
+            }
         }
 
-        val keys = listOf(
-            "domain", "zone", "tunnelDomain", "tunnel_domain",
-            "serverDomain", "server_domain", "tunnelZone", "tunnel_zone"
-        )
-        for (key in keys) {
+        for (key in tunnelDomainKeys) {
             val patterns = listOf(
+                // JSON/TOML رشته‌ای: "domain": "t.example.com" یا DOMAINS = "t.example.com"
                 Regex(""""$key"\s*:\s*"([^"]+)"""", RegexOption.IGNORE_CASE),
-                Regex("""(?i)(?:^|[\s,{])$key\s*[:=]\s*"?([A-Za-z0-9.-]+)""")
+                // JSON/TOML آرایه‌ای: "domains": ["t.example.com", ...]
+                Regex(""""$key"\s*:\s*\[\s*"([^"]+)"""", RegexOption.IGNORE_CASE),
+                Regex("""(?i)(?:^|[\s,{])$key\s*=\s*\[\s*"?([A-Za-z0-9.-]+)"""),
+                // متن، TOML، پارامتر لینک و دستور: domain=t... / --domain t... / zone: t...
+                Regex("""(?i)(?:^|[\s,{?&#])--?$key\s*(?:[:=]\s*|\s+)"?([A-Za-z0-9.-]+)"""),
+                Regex("""(?i)(?:^|[\s,{?&#])$key\s*[:=]\s*"?([A-Za-z0-9.-]+)""")
             )
             for (candidate in candidates) {
                 for (pattern in patterns) {
                     for (match in pattern.findAll(candidate)) {
-                        val domain = cleanPlainDomain(match.groupValues[1].replace("\\/", "/"))
-                        if (isValidPlainDomain(domain)) return domain
+                        firstDomainValue(match.groupValues[1])?.let { return it }
                     }
+                }
+            }
+        }
+
+        hostDomains.firstOrNull()?.let { return it }
+
+        // دستور آماده کلاینت، مثل dnstt-client ... t.example.com 8.8.8.8
+        val lower = text.lowercase()
+        val protocolWords = listOf(
+            "dnstt", "vaydns", "noizdns", "slipstream", "masterdns",
+            "stormdns", "cottendns", "soar", "unbar", "slipnet", "whitedns"
+        )
+        if (protocolWords.any { lower.contains(it) }) {
+            Regex("""(?i)\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b""").findAll(text).forEach { match ->
+                val domain = cleanPlainDomain(match.value)
+                val fileLike = listOf(".toml", ".json", ".txt", ".exe", ".apk", ".sh")
+                    .any { domain.endsWith(it) }
+                if (!fileLike && isValidPlainDomain(domain) && !isPublicPlainDomain(domain)) {
+                    return domain
                 }
             }
         }
@@ -534,8 +628,11 @@ object DnsScanner {
         }
     }
 
-    fun isPublicDomain(value: String): Boolean {
-        val domain = cleanDomain(value).removePrefix("www.")
+    fun isPublicDomain(value: String): Boolean =
+        isPublicPlainDomain(cleanDomain(value))
+
+    private fun isPublicPlainDomain(value: String): Boolean {
+        val domain = cleanPlainDomain(value).removePrefix("www.")
         val known = setOf(
             "google.com", "youtube.com", "instagram.com", "telegram.org",
             "whatsapp.com", "facebook.com", "twitter.com", "x.com",

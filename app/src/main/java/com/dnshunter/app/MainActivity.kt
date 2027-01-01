@@ -5254,7 +5254,7 @@ private fun SettingsScreen(
     var openSection by rememberSaveable { mutableStateOf("") }
     val settingsTips = listOf(
         "ظاهر برنامه را خودکار، روشن یا تیره کن؛ «فونت و دکمه بزرگ» خواندن و زدن را راحت‌تر می‌کند.",
-        "دامنه تونل اختیاری است و بیشتر کاربرها ندارند؛ خالی بماند مرحله سخت‌گیرانه رد می‌شود و فقط پاسخ‌دهنده‌ها می‌آیند. اگر کانفیگ داری، کل کانفیگ \u2066soar://\u2069 یا \u2066unbar://\u2069 یا \u2066JSON\u2069 را در بخش دامنه بچسبان؛ برنامه خودش دامنه را درمی‌آورد و فقط همان را نگه می‌دارد.",
+        "دامنه تونل اختیاری است و بیشتر کاربرها ندارند؛ خالی بماند مرحله سخت‌گیرانه رد می‌شود و فقط پاسخ‌دهنده‌ها می‌آیند. اگر کانفیگ داری، کل کانفیگ هر تونل \u2066DNS\u2069 را در بخش دامنه بچسبان؛ \u2066Soar\u2069، \u2066Unbar\u2069، \u2066DNSTT\u2069، \u2066Slipstream\u2069، \u2066MasterDNS\u2069، \u2066CottenDNS\u2069 و بقیه؛ برنامه خودش دامنه را درمی‌آورد و فقط همان را نگه می‌دارد.",
         "اگر اینترنت قطع یا ملی است، از «لیست ریزالورها ← آماده آفلاین» استفاده کن؛ همه رنج‌ها داخل برنامه‌اند و می‌توانی فقط یک بسته را اسکن کنی یا با لیست فعلی ترکیبش کنی. آخرین اسکن و علاقه‌مندی‌ها هم منبع آماده‌اند.",
         "در «لیست ریزالورها ← وارد کردن» وقتی اینترنت هست به‌روز کن یا لیست خودت را با چسباندن، رنج آی‌پی، فایل \u2066txt/csv/json\u2069 یا نشانی \u2066https\u2069 وارد کن؛ کد پیامکی \u2066DH1\u2069 را هم همان‌جا بچسبان. خروجی و اشتراک لیست فعلی آفلاین هم کار می‌کند و «پاک کردن لیست من» تو را به همه رنج‌ها برمی‌گرداند.",
         "از تاریخچه و علاقه‌مندی‌ها پشتیبان بگیر تا با عوض کردن گوشی برشان گردانی؛ «راهنمای شروع» هم آموزش اولین اجرا را دوباره نشان می‌دهد."
@@ -5417,7 +5417,7 @@ private fun SettingsScreen(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    "لازم نیست دامنه را خودت پیدا کنی: کل کانفیگ \u2066soar://…\u2069 یا \u2066unbar://…\u2069 یا \u2066JSON\u2069 کانفیگ را همین‌جا بچسبان؛ برنامه خودش دامنه تونل را درمی‌آورد و فقط دامنه را نگه می‌دارد، نه کل کانفیگ و کلیدش را. بعد مرحله سخت‌گیرانه با همان دامنه اجرا می‌شود. دامنه‌های عمومی مثل \u2066google.com\u2069 فایده‌ای ندارند.",
+                    "لازم نیست دامنه را خودت پیدا کنی: کل کانفیگ هر تونل \u2066DNS\u2069 را همین‌جا بچسبان؛ \u2066Soar\u2069، \u2066Unbar\u2069، \u2066DNSTT\u2069، \u2066VayDNS\u2069، \u2066NoizDNS\u2069، \u2066Slipstream\u2069، \u2066MasterDNS\u2069، \u2066StormDNS\u2069، \u2066CottenDNS\u2069 و بقیه، با هر فرمتی که باشد؛ برنامه خودش دامنه تونل را درمی‌آورد و فقط دامنه را نگه می‌دارد، نه کل کانفیگ و کلیدش را. بعد مرحله سخت‌گیرانه با همان دامنه اجرا می‌شود. دامنه‌های عمومی مثل \u2066google.com\u2069 فایده‌ای ندارند.",
                     fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.muted
                 )
                 Spacer(modifier = Modifier.height(8.dp))
@@ -5425,7 +5425,7 @@ private fun SettingsScreen(
                     OutlinedTextField(
                         value = tunnelDomain,
                         onValueChange = onDomainChange,
-                        placeholder = { Text("t.example.com  یا  soar://…  یا  unbar://…") },
+                        placeholder = { Text("t.example.com  یا  کل کانفیگ تونل DNS") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
@@ -5456,7 +5456,7 @@ private fun SettingsScreen(
                 )
                 if (tunnelDomain.isNotBlank() && !DnsScanner.isValidDomain(tunnelDomain)) {
                     Spacer(modifier = Modifier.height(7.dp))
-                    Text("این دامنه درست نیست و در اسکن حساب نمی‌شود؛ دامنه را مثل t.example.com یا کل کانفیگ soar/unbar را بچسبان، یا خالی‌اش کن.", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.dangerText)
+                    Text("این دامنه درست نیست و در اسکن حساب نمی‌شود؛ دامنه را مثل t.example.com یا کل کانفیگ تونل DNS را بچسبان، یا خالی‌اش کن.", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.dangerText)
                 }
                 if (DnsScanner.isPublicDomain(tunnelDomain)) {
                     Spacer(modifier = Modifier.height(7.dp))
