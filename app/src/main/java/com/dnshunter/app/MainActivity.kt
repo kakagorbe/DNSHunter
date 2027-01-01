@@ -707,6 +707,9 @@ class MainActivity : ComponentActivity() {
 
 private fun fa(value: Number): String = fa(value.toString())
 
+/** درصد با جداکننده جهت متن؛ عدد فارسی و ٪ در چیدمان راست‌به‌چپ جابه‌جا یا گم نمی‌شوند. */
+private fun faPercent(value: Number): String = "\u2066${fa(value)}٪\u2069"
+
 private fun fa(value: String): String {
     val persian = "۰۱۲۳۴۵۶۷۸۹"
     return value.map { ch ->
@@ -1618,7 +1621,7 @@ private fun DnsHunterApp(
         ).show()
     }
 
-    fun startScan(onlyIps: List<String>? = null, resume: Boolean = false) {
+    fun startScan(onlyIps: List<String>? = null, resume: Boolean = false, finishImmediately: Boolean = false) {
         networkLabel = detectNetwork(context)
         if (networkLabel == "بدون شبکه") {
             infoMessage = "اینترنت وصل نیست. اول وای‌فای یا دیتای گوشی را وصل کن، بعد دوباره اسکن بزن."
@@ -1635,8 +1638,9 @@ private fun DnsHunterApp(
         ScanService.start(context, "در حال آماده‌سازی…")
         val scanNetwork = networkLabel
         val myGeneration = ++generation
-        finishAtStage.set(0)
-        finishing = false
+        // پایان از حالت توقف: بقیه مرحله ۱ رد می‌شود و فقط پیدا‌شده‌ها نهایی می‌شوند.
+        finishAtStage.set(if (finishImmediately) 1 else 0)
+        finishing = finishImmediately
         scanning = true
         scanStage = 1
         hijackedCount = 0
@@ -1696,7 +1700,7 @@ private fun DnsHunterApp(
                                 lastNotifiedPercent = percent
                                 ScanService.updateProgress(
                                     context.applicationContext, percent,
-                                    "پیشرفت ${fa(percent)}٪ — ${fa(healthy)} ریزالور سالم"
+                                    "پیشرفت ${faPercent(percent)} — ${fa(healthy)} ریزالور سالم"
                                 )
                             }
                         }
@@ -1791,7 +1795,7 @@ private fun DnsHunterApp(
                             if (totalCount > 0) doneCount * 100 / totalCount else 0
                         ScanService.updateProgress(
                             context.applicationContext, percent,
-                            "پیشرفت ${fa(percent)}٪ — ${fa(healthy)} ریزالور سالم"
+                            "پیشرفت ${faPercent(percent)} — ${fa(healthy)} ریزالور سالم"
                         )
                     },
                     onFound = { },
@@ -1902,7 +1906,7 @@ private fun DnsHunterApp(
                     canResume = canResume,
                     onResume = { startScan(resumeOnlyIps, resume = true) },
                     finishing = finishing,
-                    onFinishScan = { finishScan() },
+                    onFinishScan = { if (scanning) finishScan() else startScan(resumeOnlyIps, resume = true, finishImmediately = true) },
                     onQualityClick = { qualityInfo = it }
                 )
                 1 -> ResultsScreen(
@@ -1910,7 +1914,8 @@ private fun DnsHunterApp(
                     scanning = scanning,
                     scanStage = scanStage,
                     finishing = finishing,
-                    onFinishScan = { finishScan() },
+                    canResume = canResume,
+                    onFinishScan = { if (scanning) finishScan() else startScan(resumeOnlyIps, resume = true, finishImmediately = true) },
                     hijackedCount = shownHijacked,
                     viewingTitle = viewingRecord?.let {
                         "اسکن ${it.network} · ${faDate(it.timestamp)}" +
@@ -2567,6 +2572,20 @@ private fun ScanScreen(
                             height = 48.dp, radius = 14.dp, fontSize = 14f
                         )
                         Spacer(modifier = Modifier.height(8.dp))
+                        TactileButton(
+                            text = "پایان و دیدن نتیجه‌ها",
+                            background = PrimaryBg,
+                            lip = PrimaryLip,
+                            onClick = onFinishScan,
+                            modifier = Modifier.fillMaxWidth(),
+                            height = 48.dp, radius = 14.dp, fontSize = 14f,
+                            strongHaptic = true
+                        )
+                        Text(
+                            "«پایان» همین پیدا‌شده‌ها را نهایی می‌کند و به نتیجه می‌برد؛ ادامه لازم نیست.",
+                            fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
                     }
                 }
                 if (scanning) {
@@ -2644,7 +2663,7 @@ private fun ScanScreen(
                 ) {
                     val percent = if (total > 0) checked * 100 / total else 0
                     Text(
-                        "${fa(percent)}٪",
+                        "پیشرفت ${faPercent(percent)}",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = palette.ink
@@ -2875,6 +2894,7 @@ private fun ResultsScreen(
     scanning: Boolean,
     scanStage: Int,
     finishing: Boolean,
+    canResume: Boolean,
     onFinishScan: () -> Unit,
     hijackedCount: Int,
     viewingTitle: String?,
@@ -3042,7 +3062,7 @@ private fun ResultsScreen(
             ) { color -> OptionsShareIcon(color) }
         }
 
-        if (scanning) {
+        if (scanning || canResume) {
             Spacer(modifier = Modifier.height(8.dp))
             TactileButton(
                 text = when {
