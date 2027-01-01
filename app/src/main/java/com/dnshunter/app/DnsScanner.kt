@@ -659,7 +659,13 @@ object DnsScanner {
                 val nowFinishStage = finishAtStage.get()
                 if (nowFinishStage != seenFinishStage) {
                     seenFinishStage = nowFinishStage
-                    if (nowFinishStage != 0 && nowFinishStage == currentStage.get()) {
+                    // اگر ضربه پایان درست لب مرز مرحله‌ها خورده باشد،
+                    // همان یک ضربه در مرحله ۲ هم فوری حساب می‌شود.
+                    if (nowFinishStage == 1 && currentStage.get() == 2) {
+                        finishAtStage.set(2)
+                        seenFinishStage = 2
+                        closeActiveSockets()
+                    } else if (nowFinishStage != 0 && nowFinishStage == currentStage.get()) {
                         closeActiveSockets()
                     }
                 }
@@ -707,10 +713,13 @@ object DnsScanner {
             // ادامه اسکن: سالم‌های قبل از توقف هم وارد تست عمیق می‌شوند.
             val aliveAll = (seedAlive.filter { isValidIpv4(it.ip) && !isPrivateOrReserved(ipToLong(it.ip) ?: 0L) }.map { it.ip to it.pingMs } + alive)
                 .distinctBy { it.first }
-            val aliveScoped = if (quick) {
-                aliveAll.sortedBy { it.second }.take(400)
-            } else {
-                aliveAll
+            // پایان تک‌ضربه‌ای در مرحله ۱: فقط ۱۰۰ سالمِ سریع‌تر تست
+            // عمیق می‌شوند تا نتیجه همان یک بار زدن آماده شود و کاربر
+            // مجبور نشود در مرحله ۲ دوباره «پایان» بزند.
+            val aliveScoped = when {
+                finishAtStage.get() == 1 -> aliveAll.sortedBy { it.second }.take(100)
+                quick -> aliveAll.sortedBy { it.second }.take(400)
+                else -> aliveAll
             }
 
             // مرحله ۲: تست‌های سازگاری با تونل فقط روی سالم‌ها
@@ -779,9 +788,11 @@ object DnsScanner {
     ): DnsResponse? {
         fun shouldStop() = cancelled.get() || finishAtStage.get() == 2
         if (shouldStop()) return null
-        val first = query(ip, name, type, edns, DEEP_TIMEOUT_MS, sockets, cancelled)
-        // بعد از پایان فوری تلاش دوم نداریم؛ همان لحظه برمی‌گردیم.
-        return first ?: if (shouldStop()) null else query(ip, name, type, edns, 900, sockets, cancelled)
+        // بعد از زدن پایان (هر مرحله) تلاش دوم و تایم‌اوت بلند نداریم؛
+        // همان یک ضربه باید نتیجه را آماده کند.
+        val finishing = finishAtStage.get() != 0
+        val first = query(ip, name, type, edns, if (finishing) 900 else DEEP_TIMEOUT_MS, sockets, cancelled)
+        return first ?: if (shouldStop() || finishing) null else query(ip, name, type, edns, 900, sockets, cancelled)
     }
 
     private fun deepTest(
@@ -934,7 +945,7 @@ object DnsScanner {
 
         fun ask(name: String, type: Int, edns: Int?): DnsResponse? {
             if (shouldStop()) return null
-            val response = query(ip, name, type, edns, DEEP_TIMEOUT_MS, activeSockets, cancelled)
+            val response = query(ip, name, type, edns, if (finishAtStage.get() != 0) 900 else DEEP_TIMEOUT_MS, activeSockets, cancelled)
             if (response != null && !response.truncated) pings.add(response.pingMs)
             return response
         }

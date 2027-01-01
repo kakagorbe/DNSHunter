@@ -2496,12 +2496,13 @@ private fun DnsHunterApp(
     /**
      * پایان زودهنگام: برخلاف توقف که برای ادامه نگه می‌دارد، بقیه اسکن
      * رد می‌شود و فقط پیدا‌شده‌های تا اینجا به نتیجه می‌روند. در مرحله ۱
-     * سالم‌ها اول تست عمیق و امتیاز می‌گیرند؛ اگر در مرحله ۲ دوباره زده
-     * شود، فقط نتیجه‌های کامل‌شده نهایی می‌شوند.
+     * فقط سریع‌ترین سالم‌ها تست عمیق و امتیاز می‌گیرند تا همان یک
+     * ضربه نتیجه را آماده کند؛ در مرحله ۲ فقط نتیجه‌های کامل‌شده می‌آیند.
      */
     fun finishScan() {
         if (!scanning) return
-        if (finishing && scanStage == 1) return
+        // پایان تک‌ضربه‌ای است؛ زدن دوباره لازم نیست و کاری هم نمی‌کند.
+        if (finishing) return
         // بدون پیام انتظار: سوکت‌های در حال انجام همان لحظه بسته می‌شوند
         // و فقط نتیجه‌های آماده به صفحه نتیجه می‌روند.
         finishAtStage.set(scanStage)
@@ -3970,8 +3971,7 @@ private fun ScanScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         TactileButton(
                             text = when {
-                                finishing && scanStage == 1 -> "تست پیدا‌شده‌ها…"
-                                finishing -> "پایان فوری و دیدن نتیجه‌ها"
+                                finishing -> "در حال آماده‌سازی نتیجه‌ها…"
                                 else -> "پایان و دیدن نتیجه‌ها"
                             },
                             background = SuccessBg,
@@ -3979,8 +3979,8 @@ private fun ScanScreen(
                             onClick = onFinishScan,
                             modifier = Modifier.weight(1.5f),
                             height = 52.dp, radius = 16.dp, fontSize = 14f,
-                            loading = finishing && scanStage == 1,
-                            enabled = !(finishing && scanStage == 1),
+                            loading = finishing,
+                            enabled = !finishing,
                             strongHaptic = true
                         )
                         TactileButton(
@@ -4454,8 +4454,7 @@ private fun ResultsScreen(
             Spacer(modifier = Modifier.height(8.dp))
             TactileButton(
                 text = when {
-                    finishing && scanStage == 1 -> "تست پیدا‌شده‌ها…"
-                    finishing -> "پایان فوری و دیدن نتیجه‌ها"
+                    finishing -> "در حال آماده‌سازی نتیجه‌ها…"
                     else -> "همین‌ها کافی است؛ پایان و دیدن نتیجه‌ها"
                 },
                 background = PrimaryBg,
@@ -4463,8 +4462,8 @@ private fun ResultsScreen(
                 onClick = onFinishScan,
                 modifier = Modifier.fillMaxWidth(),
                 height = 48.dp, radius = 14.dp, fontSize = 14f,
-                loading = finishing && scanStage == 1,
-                enabled = !(finishing && scanStage == 1),
+                loading = finishing,
+                enabled = !finishing,
                 strongHaptic = true
             )
         }

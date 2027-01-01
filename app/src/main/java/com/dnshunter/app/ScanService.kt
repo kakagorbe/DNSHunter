@@ -65,9 +65,8 @@ class ScanService : Service() {
         }
         if (intent?.action == ACTION_FINISH) {
             if (onFinishRequested == null) { stopSelfSafely(); return START_NOT_STICKY }
-            // همان لحظه روی اعلان معلوم شود پایان زده شده؛ دکمه پایان
-            // می‌ماند تا اگر مرحله ۲ شروع شد، زدن دوباره‌اش تست عمیق
-            // را هم فوری رد کند و مستقیم نتیجه بیاید.
+            // همان لحظه روی اعلان معلوم شود پایان زده شده؛ پایان
+            // تک‌ضربه‌ای است و زدن دوباره لازم نیست.
             lastText = "پایان فوری — نتیجه‌ها آماده می‌شوند…"
             if (notificationShown && !appForeground) {
                 try {
