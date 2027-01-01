@@ -12,8 +12,11 @@ import android.media.AudioManager
 import android.media.SoundPool
 import android.os.Build
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -78,6 +81,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -1649,8 +1653,41 @@ private fun DnsHunterApp(
         liveDirty = false
     }
 
-    LaunchedEffect(tab) {
+    // برچسب شبکه زنده است: روشن/خاموش شدن VPN یا جابه‌جایی وای‌فای و
+    // دیتا همان لحظه روی صفحه عوض می‌شود و لازم نیست برنامه بسته شود.
+    // فقط ACCESS_NETWORK_STATE لازم است؛ دسترسی مکان گرفته نمی‌شود.
+    DisposableEffect(context) {
         networkLabel = detectNetwork(context)
+        val manager =
+            context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val handler = Handler(Looper.getMainLooper())
+        fun refresh(delayMs: Long = 0L) {
+            handler.postDelayed({ networkLabel = detectNetwork(context) }, delayMs)
+        }
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = refresh()
+            override fun onCapabilitiesChanged(
+                network: Network,
+                networkCapabilities: NetworkCapabilities
+            ) = refresh()
+            override fun onLost(network: Network) {
+                // شبکه جایگزین ممکن است چند لحظه بعد پیش‌فرض شود.
+                refresh()
+                refresh(400L)
+            }
+        }
+        try {
+            manager.registerDefaultNetworkCallback(callback, handler)
+        } catch (e: Exception) {
+            // اگر ثبت نشد، برچسب هنگام شروع اسکن و جابه‌جایی صفحه تازه می‌شود.
+        }
+        onDispose {
+            handler.removeCallbacksAndMessages(null)
+            try {
+                manager.unregisterNetworkCallback(callback)
+            } catch (e: Exception) {
+            }
+        }
     }
 
     LaunchedEffect(MainActivity.openResultsRequest) {
