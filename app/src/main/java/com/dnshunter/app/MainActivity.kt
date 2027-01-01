@@ -1151,7 +1151,7 @@ private fun IconTriggerButton(
         bigUi && compactHeight -> 50.dp
         bigUi -> 62.dp
         compactHeight -> 44.dp
-        else -> 52.dp
+        else -> 48.dp
     }
     val shadowDepth = 5.dp
     val interactionSource = remember { MutableInteractionSource() }
@@ -1285,13 +1285,13 @@ private fun PanelCard(
 ) {
     val palette = LocalPalette.current
     val compactHeight = LocalCompactHeight.current
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(14.dp)
     Box(
         modifier = modifier
             .shadow(4.dp, shape)
             .background(background ?: palette.card, shape)
             .border(1.5.dp, palette.cardBorder, shape)
-            .padding(if (compactHeight) 7.dp else 10.dp)
+            .padding(if (compactHeight) 7.dp else 8.dp)
     ) {
         content()
     }
@@ -1441,8 +1441,8 @@ private fun TriggerSection(
     val cardHeight = when {
         compactHeight && bigUi -> 56.dp
         compactHeight -> 50.dp
-        bigUi -> 82.dp
-        else -> 70.dp
+        bigUi -> 74.dp
+        else -> 62.dp
     }
     val lip = if (isOpen) PrimaryLip else palette.softBorder
     Column(modifier = modifier) {
@@ -1484,14 +1484,14 @@ private fun TriggerSection(
                     }
                     .padding(
                         horizontal = if (compactHeight) 10.dp else 12.dp,
-                        vertical = if (compactHeight) 4.dp else 10.dp
+                        vertical = if (compactHeight) 4.dp else 7.dp
                     ),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(if (compactHeight) 8.dp else 10.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(when { compactHeight -> 34.dp; bigUi -> 50.dp; else -> 46.dp })
+                        .size(when { compactHeight -> 34.dp; bigUi -> 48.dp; else -> 42.dp })
                         .background(if (isOpen) Gold else Navy, RoundedCornerShape(15.dp))
                         .border(1.5.dp, if (isOpen) Color.White.copy(alpha = 0.55f) else Gold.copy(alpha = 0.65f), RoundedCornerShape(15.dp)),
                     contentAlignment = Alignment.Center
@@ -1537,7 +1537,7 @@ private fun TriggerSection(
                 }
                 Box(
                     modifier = Modifier
-                        .size(if (compactHeight) 26.dp else 34.dp)
+                        .size(if (compactHeight) 26.dp else 30.dp)
                         .background(
                             if (isOpen) Gold else palette.softBg,
                             CircleShape
@@ -1556,7 +1556,7 @@ private fun TriggerSection(
             }
         }
         AnimatedVisibility(visible = isOpen) {
-            Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { content() }
+            Column(modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) { content() }
         }
     }
 }
@@ -1640,10 +1640,10 @@ private fun Header() {
                 )
             )
             .border(1.dp, Color.White.copy(alpha = 0.10f), headerShape)
-            .padding(horizontal = if (compactHeight) 14.dp else 18.dp)
+            .padding(horizontal = if (compactHeight) 14.dp else 16.dp)
             .padding(
-                top = topSafePadding() + if (compactHeight) 5.dp else 14.dp,
-                bottom = if (compactHeight) 8.dp else 18.dp
+                top = topSafePadding() + if (compactHeight) 5.dp else 9.dp,
+                bottom = if (compactHeight) 8.dp else 11.dp
             )
     ) {
         Canvas(modifier = Modifier.matchParentSize()) {
@@ -1669,7 +1669,7 @@ private fun Header() {
         ) {
             Column {
                 WaveTitle(
-                    fontSize = if (compactHeight) 25.sp else 36.sp,
+                    fontSize = if (compactHeight) 25.sp else 31.sp,
                     amplitude = if (compactHeight) 2.dp else 3.dp
                 )
                 if (!compactHeight) {
@@ -1688,7 +1688,7 @@ private fun Header() {
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .size(if (compactHeight) 42.dp else 64.dp)
+                    .size(if (compactHeight) 42.dp else 54.dp)
                     .shadow(6.dp, globeShape)
                     .clip(globeShape)
                     .border(1.5.dp, Gold.copy(alpha = 0.65f), globeShape)
@@ -1730,7 +1730,7 @@ private fun ResolverRow(
             if (onToggleFavorite != null && !result.pending) {
                 Box(
                     modifier = Modifier
-                        .size(if (compactHeight) 40.dp else 48.dp)
+                        .size(if (compactHeight) 40.dp else 44.dp)
                         .clip(RoundedCornerShape(999.dp))
                         .semantics { contentDescription = if (isFavorite) "برداشتن از علاقه‌مندی‌ها" else "افزودن به علاقه‌مندی‌ها"; role = Role.Button; selected = isFavorite }
                         .clickable {
@@ -2782,7 +2782,7 @@ private fun DnsHunterApp(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(if (compactHeight) 7.dp else 11.dp)
+                .padding(if (compactHeight) 7.dp else 9.dp)
         ) {
             when (tab) {
                 0 -> ScanScreen(
@@ -3122,10 +3122,10 @@ private fun DnsHunterApp(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = if (compactHeight) 7.dp else 11.dp)
+                .padding(horizontal = if (compactHeight) 7.dp else 9.dp)
                 .padding(
-                    top = if (compactHeight) 4.dp else 8.dp,
-                    bottom = navBottom + if (compactHeight) 6.dp else 16.dp
+                    top = if (compactHeight) 4.dp else 6.dp,
+                    bottom = navBottom + if (compactHeight) 6.dp else 10.dp
                 )
         ) {
             Row(
@@ -3135,7 +3135,7 @@ private fun DnsHunterApp(
                     .clip(RoundedCornerShape(18.dp))
                     .background(palette.card)
                     .border(2.dp, palette.cardBorder, RoundedCornerShape(18.dp))
-                    .padding(horizontal = 7.dp, vertical = if (compactHeight) 4.dp else 8.dp),
+                    .padding(horizontal = 6.dp, vertical = if (compactHeight) 4.dp else 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 val tabs = listOf("اسکن", "نتیجه", "تاریخچه", "تنظیمات")
@@ -3150,7 +3150,7 @@ private fun DnsHunterApp(
                         soundKind = KeySound.TAB,
                         soundRateOffset = index * 0.05f,
                         modifier = Modifier.weight(1f),
-                        height = if (compactHeight) 38.dp else 46.dp,
+                        height = if (compactHeight) 38.dp else 44.dp,
                         radius = 12.dp,
                         fontSize = 13f,
                         shadowDepth = 3.dp,
@@ -4018,7 +4018,7 @@ private fun ScanScreen(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(11.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
                 // نوار پیشرفت
                 val fraction = if (total > 0) checked.toFloat() / total.toFloat() else 0f
@@ -4099,7 +4099,7 @@ private fun ScanScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(9.dp))
+        Spacer(modifier = Modifier.height(7.dp))
 
         if (scanning) {
             // فقط همین بخش پیدا‌شده‌ها اسکرول می‌شود؛ بقیه صفحه ثابت است.
@@ -4156,7 +4156,7 @@ private fun ScanScreen(
                 LazyColumn(
                     state = liveList.listState,
                     modifier = if (compactHeight) Modifier.height(200.dp) else Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     items(liveResults, key = { it.ip }) { result ->
                         ResolverRow(
@@ -4207,7 +4207,7 @@ private fun ScanScreen(
                     color = palette.ink
                 )
                 Spacer(modifier = Modifier.height(7.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     lastRecord.results.take(3).forEach { result ->
                         ResolverRow(
                             result, compact = true,
@@ -4218,7 +4218,7 @@ private fun ScanScreen(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(9.dp))
+                Spacer(modifier = Modifier.height(7.dp))
             }
             if (customCount > 0) {
                 PanelCard(modifier = Modifier.fillMaxWidth()) {
@@ -4227,7 +4227,7 @@ private fun ScanScreen(
                         fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.muted
                     )
                 }
-                Spacer(modifier = Modifier.height(9.dp))
+                Spacer(modifier = Modifier.height(7.dp))
             }
             if (lastRecord != null && lastRecord.results.isNotEmpty()) {
                 TactileButton(
@@ -4240,7 +4240,7 @@ private fun ScanScreen(
                     height = 44.dp, radius = 12.dp, fontSize = 13f,
                     shadowDepth = 3.dp, pressDepth = 2.dp
                 )
-                Spacer(modifier = Modifier.height(9.dp))
+                Spacer(modifier = Modifier.height(7.dp))
             }
             if (lastRecord != null && lastRecord.results.isNotEmpty()) {
                 TactileButton(
@@ -4255,7 +4255,7 @@ private fun ScanScreen(
                     enabled = !retesting,
                     loading = retesting
                 )
-                Spacer(modifier = Modifier.height(9.dp))
+                Spacer(modifier = Modifier.height(7.dp))
             }
             Spacer(modifier = Modifier.then(if (compactHeight || !scanning) Modifier.height(8.dp) else Modifier.weight(1f)))
         }
@@ -4409,7 +4409,7 @@ private fun ResultsScreen(
         // دکمه سبز اصلی و دو تریگر مربعی فقط‌آیکون کنارش؛ باز شدن یکی،
         // دیگری را می‌بندد تا صفحه شلوغ نشود.
         Row(
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.Top
         ) {
             TactileButton(
@@ -4821,7 +4821,7 @@ private fun ResultsScreen(
                 )
             }
         }
-        Spacer(modifier = Modifier.height(9.dp))
+        Spacer(modifier = Modifier.height(7.dp))
 
         if (baseResults.isEmpty()) {
             PanelCard(modifier = Modifier.fillMaxWidth()) {
@@ -4838,7 +4838,7 @@ private fun ResultsScreen(
                     color = palette.muted
                 )
             }
-            Spacer(modifier = Modifier.height(9.dp))
+            Spacer(modifier = Modifier.height(7.dp))
             TipsCard(resultsTips)
             Spacer(modifier = Modifier.then(if (compactHeight) Modifier.height(8.dp) else Modifier.weight(1f)))
         } else if (filtered.isEmpty()) {
@@ -4853,7 +4853,7 @@ private fun ResultsScreen(
             LazyColumn(
                 state = resultsList.listState,
                 modifier = if (compactHeight) Modifier.height(220.dp) else Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(7.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 items(filtered, key = { it.ip }) { result ->
                     ResolverRow(
@@ -4946,7 +4946,7 @@ private fun HistoryScreen(
                     color = palette.muted
                 )
             }
-            Spacer(modifier = Modifier.height(9.dp))
+            Spacer(modifier = Modifier.height(7.dp))
             TipsCard(historyTips)
             Spacer(modifier = Modifier.then(if (compactHeight) Modifier.height(8.dp) else Modifier.weight(1f)))
         } else {
@@ -4985,7 +4985,7 @@ private fun HistoryScreen(
             LazyColumn(
                 state = historyListState,
                 modifier = if (compactHeight) Modifier.height(220.dp) else Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(7.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 items(history, key = { it.id }) { record ->
                     // مقایسه با اسکن قبلیِ همان شبکه
@@ -5153,7 +5153,7 @@ private fun SettingsScreen(
     )
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("تنظیمات", fontSize = 17.sp, fontWeight = FontWeight.Black, color = palette.ink)
+            Text("تنظیمات", fontSize = 15.sp, fontWeight = FontWeight.Black, color = palette.ink)
             Spacer(modifier = Modifier.width(2.dp))
             GuideIconButton("تنظیمات", settingsTips)
         }
@@ -5162,7 +5162,7 @@ private fun SettingsScreen(
             "هر بخش را بزن تا باز شود؛ بقیه خودشان بسته می‌شوند.",
             fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.muted
         )
-        Spacer(modifier = Modifier.height(11.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
         TriggerSection(
             title = "ظاهر، صدا و لرزش",
@@ -5292,7 +5292,7 @@ private fun SettingsScreen(
         }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
         TriggerSection(
             title = "دامنه تونل (اختیاری)",
@@ -5374,7 +5374,7 @@ private fun SettingsScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
         TriggerSection(
             title = "لیست ریزالورها",
@@ -5412,7 +5412,7 @@ private fun SettingsScreen(
                             fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
                         )
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     TriggerSection(
                         title = "آماده آفلاین",
                         subtitle = "همه رنج‌ها داخل برنامه؛ بدون اینترنت",
@@ -5709,7 +5709,7 @@ private fun SettingsScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
         TriggerSection(
             title = "پشتیبان تاریخچه و علاقه‌مندی‌ها",
             subtitle = "گرفتن و برگرداندن همه داده‌هایت با یک فایل",
@@ -5748,7 +5748,7 @@ private fun SettingsScreen(
                     }
                 }
         }
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
         TriggerSection(
             title = "راهنما و درباره برنامه",
             subtitle = "نسخه ${ltrText(fa(BuildConfig.VERSION_NAME))} · ساخته ${ltrText(CreatorName)}",
@@ -5785,6 +5785,6 @@ private fun SettingsScreen(
                 }
             }
         }
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(8.dp))
     }
 }
