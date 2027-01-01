@@ -90,6 +90,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -99,6 +100,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -119,8 +121,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.PI
+import kotlin.math.sin
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -1032,6 +1037,52 @@ private fun topSafePadding(): Dp {
     return maxOf(statusTop, cutoutTop)
 }
 
+/**
+ * اسم برنامه با موج حرفی آروم و نرم (انتخاب امین): هر حرف جدا، دامنهٔ حرکت
+ * فقط چند dp و دورهٔ کامل حدود سه ثانیه تا چشم خسته نشود. حرکت فقط در لایهٔ
+ * گرافیکی است و چیدمان صفحه را تکان نمی‌دهد.
+ */
+@Composable
+private fun WaveTitle(fontSize: TextUnit, amplitude: Dp) {
+    val transition = rememberInfiniteTransition(label = "waveTitle")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "wavePhase"
+    )
+    val density = LocalDensity.current
+    val amplitudePx = with(density) { amplitude.toPx() }
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.clearAndSetSemantics {
+                contentDescription = "DNS Hunter"
+            }
+        ) {
+            "DNS Hunter".forEachIndexed { index, letter ->
+                if (letter == ' ') {
+                    Spacer(modifier = Modifier.width(fontSize.value.dp * 0.32f))
+                } else {
+                    Text(
+                        text = letter.toString(),
+                        color = if (index < 3) Color.White else Gold,
+                        fontFamily = LalezarFamily,
+                        fontSize = fontSize,
+                        modifier = Modifier.graphicsLayer {
+                            translationY =
+                                sin(phase - index * 0.55f) * amplitudePx
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun Header() {
     // پس‌زمینه تا لبه بالای صفحه می‌آید، ولی اسم و کره کامل زیر استاتوس‌بار
@@ -1075,14 +1126,7 @@ private fun Header() {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column {
-                Text(
-                    text = buildAnnotatedString {
-                        withStyle(SpanStyle(color = Color.White)) { append("DNS ") }
-                        withStyle(SpanStyle(color = Gold)) { append("Hunter") }
-                    },
-                    fontFamily = LalezarFamily,
-                    fontSize = 36.sp
-                )
+                WaveTitle(fontSize = 36.sp, amplitude = 3.dp)
                 Text(
                     text = "اسکنر ریزالور DNS",
                     color = Color.White.copy(alpha = 0.88f),
@@ -2285,14 +2329,7 @@ private fun SplashScreen() {
                 )
             }
             Spacer(modifier = Modifier.height(26.dp))
-            Text(
-                text = buildAnnotatedString {
-                    withStyle(SpanStyle(color = Color.White)) { append("DNS ") }
-                    withStyle(SpanStyle(color = Gold)) { append("Hunter") }
-                },
-                fontFamily = LalezarFamily,
-                fontSize = 46.sp
-            )
+            WaveTitle(fontSize = 46.sp, amplitude = 4.dp)
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = "اسکنر ریزالور DNS",
