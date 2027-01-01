@@ -116,6 +116,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -265,6 +266,9 @@ private val DarkPalette = Palette(
 
 private val LocalPalette = staticCompositionLocalOf { LightPalette }
 private val LocalBigUi = staticCompositionLocalOf { false }
+
+/** ارتفاع کم (حالت افقی گوشی): هدر، دکمه‌ها و منو خودکار جمع‌وجور می‌شوند. */
+private val LocalCompactHeight = staticCompositionLocalOf { false }
 private val LocalHapticEnabled = staticCompositionLocalOf { true }
 private val LocalSoundEnabled = staticCompositionLocalOf { true }
 
@@ -762,7 +766,9 @@ class MainActivity : ComponentActivity() {
                 typography = appTypography()
             ) {
                 val baseDensity = LocalDensity.current
+                val compactHeight = LocalConfiguration.current.screenHeightDp <= 480
                 CompositionLocalProvider(
+                    LocalCompactHeight provides compactHeight,
                     LocalLayoutDirection provides LayoutDirection.Rtl,
                     LocalPalette provides palette,
                     LocalBigUi provides bigUi,
@@ -1024,7 +1030,13 @@ private fun TactileButton(
     }
     val buttonHaptic = rememberButtonHaptic(effectiveKind, soundRateOffset)
     val bigUi = LocalBigUi.current
-    val effectiveHeight = if (bigUi) height + 10.dp else height
+    val compactHeight = LocalCompactHeight.current
+    val effectiveHeight = when {
+        bigUi && compactHeight -> minOf(height + 4.dp, 52.dp)
+        bigUi -> height + 10.dp
+        compactHeight -> minOf(height, 42.dp)
+        else -> height
+    }
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val shape = RoundedCornerShape(radius)
@@ -1109,8 +1121,14 @@ private fun IconTriggerButton(
 ) {
     val buttonHaptic = rememberButtonHaptic(KeySound.TRIGGER, soundRateOffset)
     val bigUi = LocalBigUi.current
+    val compactHeight = LocalCompactHeight.current
     val context = LocalContext.current
-    val side = if (bigUi) 62.dp else 52.dp
+    val side = when {
+        bigUi && compactHeight -> 50.dp
+        bigUi -> 62.dp
+        compactHeight -> 44.dp
+        else -> 52.dp
+    }
     val shadowDepth = 5.dp
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
@@ -1242,13 +1260,14 @@ private fun PanelCard(
     content: @Composable () -> Unit
 ) {
     val palette = LocalPalette.current
+    val compactHeight = LocalCompactHeight.current
     val shape = RoundedCornerShape(16.dp)
     Box(
         modifier = modifier
             .shadow(4.dp, shape)
             .background(background ?: palette.card, shape)
             .border(1.5.dp, palette.cardBorder, shape)
-            .padding(10.dp)
+            .padding(if (compactHeight) 7.dp else 10.dp)
     ) {
         content()
     }
@@ -1382,6 +1401,7 @@ private fun TriggerSection(
 ) {
     val palette = LocalPalette.current
     val bigUi = LocalBigUi.current
+    val compactHeight = LocalCompactHeight.current
     var internalOpen by rememberSaveable(title) { mutableStateOf(initiallyOpen) }
     val isOpen = open ?: internalOpen
     val toggle = {
@@ -1393,7 +1413,7 @@ private fun TriggerSection(
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val shape = RoundedCornerShape(18.dp)
-    val cardHeight = if (bigUi) 82.dp else 70.dp
+    val cardHeight = when { compactHeight -> 54.dp; bigUi -> 82.dp; else -> 70.dp }
     val lip = if (isOpen) PrimaryLip else palette.softBorder
     Column(modifier = Modifier.fillMaxWidth()) {
         Box(modifier = Modifier.fillMaxWidth().height(cardHeight + 5.dp)) {
@@ -1432,13 +1452,13 @@ private fun TriggerSection(
                         buttonHaptic(false)
                         toggle()
                     }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 12.dp, vertical = if (compactHeight) 6.dp else 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(if (bigUi) 50.dp else 46.dp)
+                        .size(when { compactHeight -> 38.dp; bigUi -> 50.dp; else -> 46.dp })
                         .background(if (isOpen) Gold else Navy, RoundedCornerShape(15.dp))
                         .border(1.5.dp, if (isOpen) Color.White.copy(alpha = 0.55f) else Gold.copy(alpha = 0.65f), RoundedCornerShape(15.dp)),
                     contentAlignment = Alignment.Center
@@ -1465,14 +1485,14 @@ private fun TriggerSection(
                             fontSize = if (bigUi) 12.5.sp else 11.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (isOpen) Color.White.copy(alpha = 0.82f) else palette.muted,
-                            maxLines = 2,
+                            maxLines = if (compactHeight) 1 else 2,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )
                     }
                 }
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(if (compactHeight) 28.dp else 34.dp)
                         .background(
                             if (isOpen) Gold else palette.softBg,
                             CircleShape
@@ -1558,6 +1578,7 @@ private fun WaveTitle(fontSize: TextUnit, amplitude: Dp) {
 
 @Composable
 private fun Header() {
+    val compactHeight = LocalCompactHeight.current
     // پس‌زمینه تا لبه بالای صفحه می‌آید، ولی اسم و کره کامل زیر استاتوس‌بار
     // می‌نشینند؛ پایین هدر هم گرد و قاب‌دار است تا از بدنه تمیز جدا شود.
     val headerShape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
@@ -1574,8 +1595,11 @@ private fun Header() {
                 )
             )
             .border(1.dp, Color.White.copy(alpha = 0.10f), headerShape)
-            .padding(horizontal = 18.dp)
-            .padding(top = topSafePadding() + 14.dp, bottom = 18.dp)
+            .padding(horizontal = if (compactHeight) 14.dp else 18.dp)
+            .padding(
+                top = topSafePadding() + if (compactHeight) 5.dp else 14.dp,
+                bottom = if (compactHeight) 8.dp else 18.dp
+            )
     ) {
         Canvas(modifier = Modifier.matchParentSize()) {
             val step = 34f
@@ -1599,13 +1623,18 @@ private fun Header() {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column {
-                WaveTitle(fontSize = 36.sp, amplitude = 3.dp)
-                Text(
-                    text = "اسکنر ریزالور DNS",
-                    color = Color.White.copy(alpha = 0.88f),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.ExtraBold
+                WaveTitle(
+                    fontSize = if (compactHeight) 25.sp else 36.sp,
+                    amplitude = if (compactHeight) 2.dp else 3.dp
                 )
+                if (!compactHeight) {
+                    Text(
+                        text = "اسکنر ریزالور DNS",
+                        color = Color.White.copy(alpha = 0.88f),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
             }
             // کره هدر: نمونه انتخابی امین (شیشه‌ای سرمه‌ای، حلقه طلایی)
             val globeShape = RoundedCornerShape(18.dp)
@@ -1614,7 +1643,7 @@ private fun Header() {
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .size(64.dp)
+                    .size(if (compactHeight) 42.dp else 64.dp)
                     .shadow(6.dp, globeShape)
                     .clip(globeShape)
                     .border(1.5.dp, Gold.copy(alpha = 0.65f), globeShape)
@@ -1635,6 +1664,7 @@ private fun ResolverRow(
     showDomainBadge: Boolean = false
 ) {
     val palette = LocalPalette.current
+    val compactHeight = LocalCompactHeight.current
     val copyHaptic = rememberButtonHaptic(KeySound.COPY)
     val chipHaptic = rememberButtonHaptic(KeySound.CHIP)
     PanelCard(
@@ -1655,7 +1685,7 @@ private fun ResolverRow(
             if (onToggleFavorite != null && !result.pending) {
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(if (compactHeight) 40.dp else 48.dp)
                         .clip(RoundedCornerShape(999.dp))
                         .semantics { contentDescription = if (isFavorite) "برداشتن از علاقه‌مندی‌ها" else "افزودن به علاقه‌مندی‌ها"; role = Role.Button; selected = isFavorite }
                         .clickable {
@@ -2457,6 +2487,7 @@ private fun DnsHunterApp(
 
     val shownResults = viewingRecord?.results ?: results
     val shownHijacked = viewingRecord?.hijackedCount ?: hijackedCount
+    val compactHeight = LocalCompactHeight.current
 
     Column(
         modifier = Modifier
@@ -2469,7 +2500,7 @@ private fun DnsHunterApp(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(11.dp)
+                .padding(if (compactHeight) 7.dp else 11.dp)
         ) {
             when (tab) {
                 0 -> ScanScreen(
@@ -2722,8 +2753,11 @@ private fun DnsHunterApp(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 11.dp)
-                .padding(top = 8.dp, bottom = navBottom + 16.dp)
+                .padding(horizontal = if (compactHeight) 7.dp else 11.dp)
+                .padding(
+                    top = if (compactHeight) 4.dp else 8.dp,
+                    bottom = navBottom + if (compactHeight) 6.dp else 16.dp
+                )
         ) {
             Row(
                 modifier = Modifier
@@ -2732,7 +2766,7 @@ private fun DnsHunterApp(
                     .clip(RoundedCornerShape(18.dp))
                     .background(palette.card)
                     .border(2.dp, palette.cardBorder, RoundedCornerShape(18.dp))
-                    .padding(horizontal = 7.dp, vertical = 8.dp),
+                    .padding(horizontal = 7.dp, vertical = if (compactHeight) 4.dp else 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 val tabs = listOf("اسکن", "نتیجه", "تاریخچه", "تنظیمات")
@@ -2747,7 +2781,7 @@ private fun DnsHunterApp(
                         soundKind = KeySound.TAB,
                         soundRateOffset = index * 0.05f,
                         modifier = Modifier.weight(1f),
-                        height = 46.dp,
+                        height = if (compactHeight) 38.dp else 46.dp,
                         radius = 12.dp,
                         fontSize = 13f,
                         shadowDepth = 3.dp,
@@ -2826,8 +2860,13 @@ private fun InfoDialog(title: String, body: String, onClose: () -> Unit) {
             ),
         contentAlignment = Alignment.Center
     ) {
-        PanelCard(modifier = Modifier.fillMaxWidth().clickable { }) {
-            Column {
+        PanelCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 560.dp)
+                .clickable { }
+        ) {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text(title, fontSize = 16.sp, fontWeight = FontWeight.Black, color = palette.ink)
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(body, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = palette.muted)
@@ -2916,6 +2955,7 @@ private fun WorldMapBackdrop(pulse: Float) {
 
 @Composable
 private fun SplashScreen() {
+    val compactHeight = LocalCompactHeight.current
     val artworkShape = RoundedCornerShape(38.dp)
     val transition = rememberInfiniteTransition(label = "splash")
     val pulse by transition.animateFloat(
@@ -2956,16 +2996,16 @@ private fun SplashScreen() {
                 .fillMaxSize()
                 .padding(horizontal = 28.dp)
                 .padding(
-                    top = topSafePadding() + 36.dp,
+                    top = topSafePadding() + if (compactHeight) 8.dp else 36.dp,
                     bottom = WindowInsets.navigationBars.asPaddingValues()
-                        .calculateBottomPadding() + 30.dp
+                        .calculateBottomPadding() + if (compactHeight) 8.dp else 30.dp
                 ),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(modifier = Modifier.weight(1f))
+            Spacer(modifier = Modifier.then(if (compactHeight) Modifier.height(8.dp) else Modifier.weight(1f)))
             Box(contentAlignment = Alignment.Center) {
                 // حلقه‌های پالس و پرتو چرخان رادار دور اثر مرکزی
-                Canvas(modifier = Modifier.size(330.dp)) {
+                Canvas(modifier = Modifier.size(if (compactHeight) 180.dp else 330.dp)) {
                     val center = Offset(size.width / 2f, size.height / 2f)
                     val maxR = size.width / 2f
                     listOf(0.82f, 0.94f).forEach { f ->
@@ -2997,16 +3037,16 @@ private fun SplashScreen() {
                     contentDescription = "آیکون DNS Hunter",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
-                        .fillMaxWidth(0.72f)
-                        .widthIn(max = 280.dp)
+                        .fillMaxWidth(if (compactHeight) 0.32f else 0.72f)
+                        .widthIn(max = if (compactHeight) 150.dp else 280.dp)
                         .aspectRatio(1f)
                         .shadow(18.dp, artworkShape)
                         .clip(artworkShape)
                         .border(1.5.dp, Gold.copy(alpha = 0.55f), artworkShape)
                 )
             }
-            Spacer(modifier = Modifier.height(26.dp))
-            WaveTitle(fontSize = 46.sp, amplitude = 3.dp)
+            Spacer(modifier = Modifier.height(if (compactHeight) 8.dp else 26.dp))
+            WaveTitle(fontSize = if (compactHeight) 32.sp else 46.sp, amplitude = 3.dp)
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = "اسکنر ریزالور DNS",
@@ -3014,7 +3054,7 @@ private fun SplashScreen() {
                 fontSize = 14.sp,
                 fontWeight = FontWeight.ExtraBold
             )
-            Spacer(modifier = Modifier.weight(1.35f))
+            Spacer(modifier = Modifier.then(if (compactHeight) Modifier.height(6.dp) else Modifier.weight(1.35f)))
             Text(
                 text = "ساخته‌شده توسط $CreatorName",
                 color = Color.White.copy(alpha = 0.78f),
@@ -3047,8 +3087,8 @@ private fun GuideDialog(onClose: () -> Unit) {
             ),
         contentAlignment = Alignment.Center
     ) {
-        PanelCard(modifier = Modifier.fillMaxWidth()) {
-            Column {
+        PanelCard(modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp)) {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text(
                     "به DNS Hunter خوش آمدی",
                     fontSize = 17.sp, fontWeight = FontWeight.Black, color = palette.ink
@@ -3169,7 +3209,12 @@ private fun ScanScreen(
         count = liveResults.size
     )
     val scope = rememberCoroutineScope()
-    Column(modifier = Modifier.fillMaxSize()) {
+    val compactHeight = LocalCompactHeight.current
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(if (compactHeight) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+    ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PanelCard(
                 modifier = Modifier.weight(1f),
@@ -3459,11 +3504,11 @@ private fun ScanScreen(
                         color = palette.muted
                     )
                 }
-                Spacer(modifier = Modifier.weight(1f))
+                Spacer(modifier = Modifier.then(if (compactHeight) Modifier.height(8.dp) else Modifier.weight(1f)))
             } else {
                 LazyColumn(
                     state = liveList.listState,
-                    modifier = Modifier.weight(1f),
+                    modifier = if (compactHeight) Modifier.height(200.dp) else Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     items(liveResults, key = { it.ip }) { result ->
@@ -3576,7 +3621,7 @@ private fun ScanScreen(
                     "اگر کانفیگت دامنه تونل دارد، قبل از اسکن از تنظیمات واردش کن؛ آن‌وقت هر ریزالور با پرسش‌های رمزگذاری‌شده زیر دامنه خودت تست می‌شود و فقط جواب واقعی از دامنه‌ات نشان تأیید می‌گیرد. بدون دامنه، اسکن عمومی است."
                 )
             )
-            Spacer(modifier = Modifier.weight(1f))
+            Spacer(modifier = Modifier.then(if (compactHeight) Modifier.height(8.dp) else Modifier.weight(1f)))
         }
     }
 }
@@ -3639,11 +3684,16 @@ private fun ResultsScreen(
         count = filtered.size
     )
     val scope = rememberCoroutineScope()
+    val compactHeight = LocalCompactHeight.current
     // عوض‌کردن فیلتر یا جست‌وجو یعنی شروع از اول لیست.
     LaunchedEffect(pingLimit, qualityFilter, sortByPing, search, favoritesOnly, domainOnly) {
         if (filtered.isNotEmpty()) resultsList.listState.scrollToItem(0)
     }
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(if (compactHeight) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -3681,6 +3731,8 @@ private fun ResultsScreen(
                 "${fa(filtered.size)} ریزالور سالم · روی هرکدام بزن تا آی‌پی‌اش کپی شود." +
                     if (hijackedCount > 0) " ${fa(hijackedCount)} هایجک‌کننده حذف شد." else "",
                 fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted,
+                maxLines = if (compactHeight) 1 else 2,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
             if (scanning && !resultsList.follow && resultsList.awayFromTop && filtered.isNotEmpty()) {
@@ -3775,7 +3827,7 @@ private fun ResultsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 320.dp)
+                    .heightIn(max = if (compactHeight) 180.dp else 320.dp)
                     .verticalScroll(rememberScrollState())
                     .padding(top = 7.dp)
             ) {
@@ -3979,7 +4031,7 @@ private fun ResultsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 320.dp)
+                    .heightIn(max = if (compactHeight) 180.dp else 320.dp)
                     .verticalScroll(rememberScrollState())
                     .padding(top = 7.dp)
             ) {
@@ -4097,7 +4149,7 @@ private fun ResultsScreen(
                     "اگر کانفیگت دامنه تونل دارد حتماً از تنظیمات واردش کن؛ اسکن با همان دامنه تست می‌شود و فقط ریزالورهایی نشان «برای دامنه‌ات تأیید شد» می‌گیرند که جواب واقعی از دامنه‌ات برگردانند. بدون دامنه اسکن عمومی است و برای DNSTT تضمینی نیست."
                 )
             )
-            Spacer(modifier = Modifier.weight(1f))
+            Spacer(modifier = Modifier.then(if (compactHeight) Modifier.height(8.dp) else Modifier.weight(1f)))
         } else if (filtered.isEmpty()) {
             PanelCard(modifier = Modifier.fillMaxWidth()) {
                 Text(
@@ -4105,11 +4157,11 @@ private fun ResultsScreen(
                     fontSize = 13.sp, fontWeight = FontWeight.Bold, color = palette.muted
                 )
             }
-            Spacer(modifier = Modifier.weight(1f))
+            Spacer(modifier = Modifier.then(if (compactHeight) Modifier.height(8.dp) else Modifier.weight(1f)))
         } else {
             LazyColumn(
                 state = resultsList.listState,
-                modifier = Modifier.weight(1f),
+                modifier = if (compactHeight) Modifier.height(220.dp) else Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 items(filtered, key = { it.ip }) { result ->
@@ -4138,6 +4190,7 @@ private fun HistoryScreen(
     onClearAll: () -> Unit
 ) {
     val palette = LocalPalette.current
+    val compactHeight = LocalCompactHeight.current
     val historyHaptic = rememberButtonHaptic()
     var confirmClear by remember { mutableStateOf(false) }
     val historyListState = rememberLazyListState()
@@ -4145,7 +4198,11 @@ private fun HistoryScreen(
     LaunchedEffect(history.firstOrNull()?.id) {
         if (history.isNotEmpty()) historyListState.scrollToItem(0)
     }
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(if (compactHeight) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -4195,7 +4252,7 @@ private fun HistoryScreen(
                     "آخرین ۳۰ اسکن نگه داشته می‌شود و با بستن برنامه هم می‌ماند؛ حذف تکی و پاک کردن همه هم همین‌جاست."
                 )
             )
-            Spacer(modifier = Modifier.weight(1f))
+            Spacer(modifier = Modifier.then(if (compactHeight) Modifier.height(8.dp) else Modifier.weight(1f)))
         } else {
             // خلاصه بالای تاریخچه
             val totalHealthy = history.sumOf { it.results.size }
@@ -4231,7 +4288,7 @@ private fun HistoryScreen(
 
             LazyColumn(
                 state = historyListState,
-                modifier = Modifier.weight(1f),
+                modifier = if (compactHeight) Modifier.height(220.dp) else Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 items(history, key = { it.id }) { record ->
