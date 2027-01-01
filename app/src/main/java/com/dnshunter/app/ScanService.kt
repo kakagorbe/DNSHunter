@@ -11,6 +11,8 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.view.View
+import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
 
 /**
@@ -203,15 +205,29 @@ class ScanService : Service() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             val safePercent = percent.coerceIn(0, 100)
-            // Compact, formal standard notification: one title, one tidy
-            // progress line, progress bar and a single stop action. No
-            // RemoteViews, so it stays correct on every Android version;
-            // the card background itself is chosen by the system.
+            // چیدمان سفارشی، چون قالب پیش‌فرض بعضی گوشی‌ها (مثل سامسونگ)
+            // متن پیشرفت را ریز و چسبیده کنار عنوان می‌گذارد و ترتیب
+            // راست‌به‌چپش را به هم می‌ریزد. اینجا عنوان در خط خودش است،
+            // متن زیر آن، نوار پیشرفت طلایی و دکمه توقف هم‌تراز با متن.
+            val compact = notificationViews(
+                context, R.layout.notification_scan_compact,
+                title = "اسکن ریزالورها", text = text,
+                percent = safePercent, actionLabel = null, action = null
+            )
+            val full = notificationViews(
+                context, R.layout.notification_scan,
+                title = "اسکن ریزالورها", text = text,
+                percent = safePercent,
+                actionLabel = "توقف اسکن", action = stopPending
+            )
             return Notification.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification)
-                .setColor(ContextCompat.getColor(context, R.color.notification_navy))
+                .setColor(ContextCompat.getColor(context, R.color.notification_gold))
                 .setContentTitle("اسکن ریزالورها")
                 .setContentText(text)
+                .setStyle(Notification.DecoratedCustomViewStyle())
+                .setCustomContentView(compact)
+                .setCustomBigContentView(full)
                 .setContentIntent(openPending)
                 .setCategory(Notification.CATEGORY_PROGRESS)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
@@ -219,10 +235,44 @@ class ScanService : Service() {
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false)
                 .setProgress(100, safePercent, safePercent == 0)
-                .addAction(
-                    Notification.Action.Builder(null, "توقف", stopPending).build()
-                )
                 .build()
+        }
+
+        /**
+         * نمای سفارشی اعلان؛ اعلان پیشرفت و اعلان پایان هر دو از همین
+         * چیدمان استفاده می‌کنند تا ظاهرشان یکی باشد. درصد منفی یعنی
+         * نوار پیشرفت نشان داده نشود (اعلان پایان).
+         */
+        fun notificationViews(
+            context: Context,
+            layoutId: Int,
+            title: String,
+            text: String,
+            percent: Int,
+            actionLabel: String?,
+            action: PendingIntent?
+        ): RemoteViews {
+            val views = RemoteViews(context.packageName, layoutId)
+            // نشان راست‌به‌چپ اول متن تا درصد و عدد فارسی جابه‌جا نشوند.
+            views.setTextViewText(R.id.notification_title, "\u200F$title")
+            views.setTextViewText(R.id.notification_text, "\u200F$text")
+            if (percent >= 0) {
+                views.setViewVisibility(R.id.notification_progress, View.VISIBLE)
+                views.setProgressBar(
+                    R.id.notification_progress, 100,
+                    percent.coerceIn(0, 100), percent == 0
+                )
+            } else {
+                views.setViewVisibility(R.id.notification_progress, View.GONE)
+            }
+            if (actionLabel != null && action != null) {
+                views.setViewVisibility(R.id.notification_action_row, View.VISIBLE)
+                views.setTextViewText(R.id.notification_action, actionLabel)
+                views.setOnClickPendingIntent(R.id.notification_action, action)
+            } else if (layoutId == R.layout.notification_scan) {
+                views.setViewVisibility(R.id.notification_action_row, View.GONE)
+            }
+            return views
         }
     }
 }

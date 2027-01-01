@@ -4,4 +4,6 @@
     <!-- Deep navy accent for scan notifications; Android tints the
          small icon and app label with it, the card itself stays system. -->
     <color name="notification_navy">#14264C</color>
+    <!-- Gold accent for the notification icon/label tint. -->
+    <color name="notification_gold">#F5C542</color>
 </resources>

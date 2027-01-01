@@ -1263,18 +1263,33 @@ private fun notifyScanFinished(context: Context, results: List<ResolverResult>) 
         val text = if (best == null) {
             "ریزالور سالمی یافت نشد."
         } else {
-            "${fa(results.size)} ریزالور سالم • بهترین: ${best.ip} " +
+            "${fa(results.size)} ریزالور سالم — بهترین: \u2066${best.ip}\u2069 " +
                 "(${fa(best.pingMs)} میلی‌ثانیه)"
         }
+        // همان چیدمان سفارشی اعلان پیشرفت، بدون نوار پیشرفت و با
+        // دکمه دیدن نتیجه‌ها، تا هر دو اعلان یک‌دست و مرتب باشند.
+        val compact = ScanService.notificationViews(
+            context, R.layout.notification_scan_compact,
+            title = "اسکن به پایان رسید", text = text,
+            percent = -1, actionLabel = null, action = null
+        )
+        val full = ScanService.notificationViews(
+            context, R.layout.notification_scan,
+            title = "اسکن به پایان رسید", text = text,
+            percent = -1, actionLabel = "دیدن نتیجه‌ها", action = pending
+        )
         val notification = android.app.Notification.Builder(context, "scan_done")
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(
                 androidx.core.content.ContextCompat.getColor(
-                    context, R.color.notification_navy
+                    context, R.color.notification_gold
                 )
             )
             .setContentTitle("اسکن به پایان رسید")
             .setContentText(text)
+            .setStyle(android.app.Notification.DecoratedCustomViewStyle())
+            .setCustomContentView(compact)
+            .setCustomBigContentView(full)
             .setCategory(android.app.Notification.CATEGORY_STATUS)
             .setVisibility(android.app.Notification.VISIBILITY_PUBLIC)
             .setShowWhen(false)
@@ -1570,7 +1585,7 @@ private fun DnsHunterApp(
                                 lastNotifiedPercent = percent
                                 ScanService.updateProgress(
                                     context.applicationContext, percent,
-                                    "${fa(percent)}٪ • ${fa(healthy)} ریزالور سالم"
+                                    "پیشرفت ${fa(percent)}٪ — ${fa(healthy)} ریزالور سالم"
                                 )
                             }
                         }
@@ -1649,7 +1664,7 @@ private fun DnsHunterApp(
                             if (totalCount > 0) doneCount * 100 / totalCount else 0
                         ScanService.updateProgress(
                             context.applicationContext, percent,
-                            "${fa(percent)}٪ • ${fa(healthy)} ریزالور سالم"
+                            "پیشرفت ${fa(percent)}٪ — ${fa(healthy)} ریزالور سالم"
                         )
                     },
                     onFound = { },
