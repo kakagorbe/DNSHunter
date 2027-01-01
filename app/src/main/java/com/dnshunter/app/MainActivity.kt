@@ -709,6 +709,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        // داخل برنامه اعلان پیشرفت پنهان است؛ اسکن ادامه دارد.
+        ScanService.setAppForeground(this, true)
+    }
+
+    override fun onStop() {
+        // خروج از برنامه یا خاموش شدن صفحه: اعلان پیشرفت برگردد.
+        ScanService.setAppForeground(this, false)
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -1342,12 +1354,16 @@ private fun TipsCard(tips: List<String>) {
     }
 }
 
-/** اعلان پایان اسکن؛ زدن روی آن برنامه را باز می‌کند. */
+/**
+ * اعلان پایان اسکن؛ فقط وقتی کاربر بیرون برنامه است می‌آید، چون
+ * داخل برنامه نتیجه را همان‌جا می‌بیند. زدن روی آن نتیجه را باز می‌کند.
+ */
 private fun notifyScanFinished(
     context: Context,
     results: List<ResolverResult>,
     partial: Boolean = false
 ) {
+    if (ScanService.isAppForeground()) return
     try {
         val manager =
             context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -3025,7 +3041,7 @@ private fun ScanScreen(
                     "قبل از اسکن، VPN را خاموش کن تا نتیجه شبکه خودت را بگیری.",
                     "برای وای‌فای و دیتای گوشی جدا اسکن بزن؛ سالم هر شبکه فرق می‌کند.",
                     "اسکن سریع بخشی از لیست را زودتر بررسی می‌کند؛ اسکن کامل همه لیست را دقیق‌تر و کندتر.",
-                    "وسط اسکن می‌توانی بروی برنامه دیگر؛ اسکن ادامه دارد و درصد و تعداد سالم‌ها را در اعلان می‌بینی.",
+                    "وسط اسکن می‌توانی بروی برنامه دیگر؛ اسکن ادامه دارد. اعلان پیشرفت فقط بیرون برنامه می‌آید و وقتی برگردی پنهان می‌شود.",
                     "اگر اسکن را متوقف کردی، با «ادامه اسکن از همان‌جا» از همان نقطه ادامه می‌دهد.",
                     "اگر همین پیدا‌شده‌ها کافی است، «پایان و دیدن نتیجه‌ها» بقیه را رد می‌کند و فقط همان‌ها را به نتیجه می‌برد.",
                     "اگر کانفیگت دامنه تونل دارد، قبل از اسکن از تنظیمات واردش کن؛ آن‌وقت هر ریزالور با پرسش‌های رمزگذاری‌شده زیر دامنه خودت تست می‌شود و فقط جواب واقعی از دامنه‌ات نشان تأیید می‌گیرد. بدون دامنه، اسکن عمومی است."

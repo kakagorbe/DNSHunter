@@ -21,8 +21,9 @@ import androidx.core.content.ContextCompat
  * خود اسکن در برنامه اجرا می‌شود؛ این سرویس پیش‌زمینه فقط به اندروید
  * می‌گوید «کار مهمی در جریان است» تا وقتی کاربر وسط اسکن به برنامه
  * دیگری می‌رود یا صفحه خاموش می‌شود، سیستم برنامه را نکشد. اعلان
- * پیشرفت و دکمه توقف هم از همین‌جا می‌آید و با پایان یا توقف اسکن
- * سرویس و قفل بیداری (WakeLock) هر دو آزاد می‌شوند تا باتری هدر نرود.
+ * پیشرفت فقط بیرون برنامه دیده می‌شود؛ داخل برنامه پنهان است و با
+ * خروج کاربر با آخرین درصد برمی‌گردد. با پایان یا توقف اسکن سرویس
+ * و قفل بیداری (WakeLock) هر دو آزاد می‌شوند تا باتری هدر نرود.
  */
 class ScanService : Service() {
 
@@ -72,9 +73,19 @@ class ScanService : Service() {
             stopSelfSafely()
             return START_NOT_STICKY
         }
-        val percent = intent?.getIntExtra(EXTRA_PERCENT, 0) ?: 0
-        val text = intent?.getStringExtra(EXTRA_TEXT) ?: "در حال آماده‌سازی…"
-        val notification = buildNotification(this, percent, text)
+        if (intent?.hasExtra(EXTRA_PERCENT) == true) {
+            lastPercent = intent.getIntExtra(EXTRA_PERCENT, 0)
+        }
+        intent?.getStringExtra(EXTRA_TEXT)?.let { lastText = it }
+        active = true
+        if (appForeground) {
+            // داخل برنامه اعلان پیشرفت لازم نیست؛ سرویس و قفل بیداری
+            // می‌مانند تا با خروج کاربر اعلان فوراً برگردد.
+            running = true
+            hideNotification()
+            return START_NOT_STICKY
+        }
+        val notification = buildNotification(this, lastPercent, lastText)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
@@ -85,10 +96,20 @@ class ScanService : Service() {
                 startForeground(NOTIFICATION_ID, notification)
             }
             running = true
+            notificationShown = true
         } catch (e: Exception) {
-            // اگر سیستم سرویس را نپذیرفت، اسکن در خود برنامه ادامه دارد.
-            running = false
-            stopSelf()
+            // اگر اندروید ارتقای سرویس از پس‌زمینه را نپذیرفت، دست‌کم
+            // اعلان معمولی پیشرفت دیده شود؛ خود اسکن هم ادامه دارد،
+            // هرچند در این حالت سیستم ممکن است برنامه را زودتر ببندد.
+            running = true
+            try {
+                val manager =
+                    getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                manager.notify(NOTIFICATION_ID, notification)
+                notificationShown = true
+            } catch (ignored: Exception) {
+                notificationShown = false
+            }
         }
         // اگر سیستم برنامه را کشت، سرویس خالی و بدون اسکن برنگردد.
         return START_NOT_STICKY
@@ -96,6 +117,8 @@ class ScanService : Service() {
 
     override fun onDestroy() {
         running = false
+        active = false
+        notificationShown = false
         if (instance === this) instance = null
         try {
             if (wakeLock?.isHeld == true) wakeLock?.release()
@@ -106,8 +129,26 @@ class ScanService : Service() {
         super.onDestroy()
     }
 
+    private fun hideNotification() {
+        notificationShown = false
+        try {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } catch (e: Exception) {
+            // اگر سرویس پیش‌زمینه نشده باشد هم اشکالی ندارد.
+        }
+        try {
+            val manager =
+                getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.cancel(NOTIFICATION_ID)
+        } catch (e: Exception) {
+            // نادیده گرفته می‌شود.
+        }
+    }
+
     private fun stopSelfSafely() {
         running = false
+        active = false
+        notificationShown = false
         try {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } catch (e: Exception) {
@@ -136,18 +177,83 @@ class ScanService : Service() {
         @Volatile
         private var running = false
 
+        /** اسکن یا تست دوباره در جریان است، حتی وقتی اعلان پنهان است. */
+        @Volatile
+        private var active = false
+
+        @Volatile
+        private var notificationShown = false
+
+        /** برنامه روی صفحه است؛ اعلان پیشرفت در این حالت پنهان می‌شود. */
+        @Volatile
+        private var appForeground = true
+
+        @Volatile
+        private var lastPercent = 0
+
+        @Volatile
+        private var lastText = "در حال آماده‌سازی…"
+
+        fun isAppForeground(): Boolean = appForeground
+
+        /**
+         * ورود و خروج از برنامه: داخل برنامه اعلان پیشرفت برداشته
+         * می‌شود و اسکن ادامه دارد؛ با خروج، صفحه خاموش یا رفتن به
+         * برنامه دیگر، همان اعلان با آخرین درصد و سالم‌ها برمی‌گردد.
+         */
+        fun setAppForeground(context: Context, foreground: Boolean) {
+            appForeground = foreground
+            if (foreground) {
+                instance?.hideNotification()
+                return
+            }
+            if (!active) return
+            try {
+                val intent = Intent(context, ScanService::class.java).apply {
+                    action = ACTION_START
+                    putExtra(EXTRA_PERCENT, lastPercent)
+                    putExtra(EXTRA_TEXT, lastText)
+                }
+                ContextCompat.startForegroundService(context, intent)
+            } catch (e: Exception) {
+                // اگر شروع سرویس پیش‌زمینه در لحظه خروج پذیرفته نشد،
+                // اعلان معمولی را نشان بده تا کاربر بداند اسکن در کار است.
+                try {
+                    val manager = context.getSystemService(
+                        Context.NOTIFICATION_SERVICE
+                    ) as NotificationManager
+                    manager.notify(
+                        NOTIFICATION_ID,
+                        buildNotification(context, lastPercent, lastText)
+                    )
+                    notificationShown = true
+                } catch (ignored: Exception) {
+                    notificationShown = false
+                }
+            }
+        }
+
         @Volatile
         private var instance: ScanService? = null
 
         /** شروع سرویس؛ فقط وقتی برنامه جلو است صدا زده می‌شود. */
         fun start(context: Context, text: String) {
+            active = true
+            lastPercent = 0
+            lastText = text
             try {
                 val intent = Intent(context, ScanService::class.java).apply {
                     action = ACTION_START
                     putExtra(EXTRA_PERCENT, 0)
                     putExtra(EXTRA_TEXT, text)
                 }
-                ContextCompat.startForegroundService(context, intent)
+                if (appForeground) {
+                    // داخل برنامه سرویس عادی کافی است و اعلانی نمی‌آید؛
+                    // هنگام خروج به سرویس پیش‌زمینه ارتقا پیدا می‌کند.
+                    context.startService(intent)
+                } else {
+                    ContextCompat.startForegroundService(context, intent)
+                }
             } catch (e: Exception) {
                 // اسکن بدون سرویس هم در برنامه ادامه دارد.
             }
@@ -159,17 +265,26 @@ class ScanService : Service() {
          * اجازه شروع سرویس تازه از پس‌زمینه را نمی‌دهد.
          */
         fun updateProgress(context: Context, percent: Int, text: String) {
-            if (!running) return
+            lastPercent = percent
+            lastText = text
+            if (!active) return
+            if (appForeground) {
+                if (notificationShown) instance?.hideNotification()
+                return
+            }
             try {
                 val manager =
                     context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 manager.notify(NOTIFICATION_ID, buildNotification(context, percent, text))
+                notificationShown = true
             } catch (e: Exception) {
                 // اعلان نباید اسکن را خراب کند.
             }
         }
 
         fun stop(context: Context) {
+            active = false
+            notificationShown = false
             onStopRequested = null
             onFinishRequested = null
             val service = instance
