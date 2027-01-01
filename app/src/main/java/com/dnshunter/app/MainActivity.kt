@@ -1038,9 +1038,10 @@ private fun topSafePadding(): Dp {
 }
 
 /**
- * اسم برنامه با موج حرفی آروم و نرم (انتخاب امین): هر حرف جدا، دامنهٔ حرکت
- * فقط چند dp و دورهٔ کامل حدود سه ثانیه تا چشم خسته نشود. حرکت فقط در لایهٔ
- * گرافیکی است و چیدمان صفحه را تکان نمی‌دهد.
+ * اسم برنامه با انیمیشن یکی بالا یکی پایین (نمونهٔ دوم انتخاب امین): هر حرف
+ * جدا و در فاز مخالف حرف قبلی، آروم و نرم با دورهٔ حدود ۳٫۶ ثانیه، دامنهٔ
+ * حدود ۳ dp و چرخش خیلی ملایم ±۲ درجه در جهت مخالف همسایه‌اش. حرکت فقط در
+ * لایهٔ گرافیکی است و چیدمان صفحه را تکان نمی‌دهد.
  */
 @Composable
 private fun WaveTitle(fontSize: TextUnit, amplitude: Dp) {
@@ -1049,7 +1050,7 @@ private fun WaveTitle(fontSize: TextUnit, amplitude: Dp) {
         initialValue = 0f,
         targetValue = (2 * PI).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3000, easing = LinearEasing),
+            animation = tween(durationMillis = 3600, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "wavePhase"
@@ -1063,18 +1064,23 @@ private fun WaveTitle(fontSize: TextUnit, amplitude: Dp) {
                 contentDescription = "DNS Hunter"
             }
         ) {
+            var letterIndex = 0
             "DNS Hunter".forEachIndexed { index, letter ->
                 if (letter == ' ') {
                     Spacer(modifier = Modifier.width(fontSize.value.dp * 0.32f))
                 } else {
+                    // فاز مخالف برای هر حرف نسبت به حرف قبلی (فاصله حساب نمی‌شود)
+                    val direction = if (letterIndex % 2 == 0) -1f else 1f
+                    letterIndex++
                     Text(
                         text = letter.toString(),
                         color = if (index < 3) Color.White else Gold,
                         fontFamily = LalezarFamily,
                         fontSize = fontSize,
                         modifier = Modifier.graphicsLayer {
-                            translationY =
-                                sin(phase - index * 0.55f) * amplitudePx
+                            val offset = sin(phase) * direction
+                            translationY = offset * amplitudePx
+                            rotationZ = offset * 2f
                         }
                     )
                 }
@@ -2329,7 +2335,7 @@ private fun SplashScreen() {
                 )
             }
             Spacer(modifier = Modifier.height(26.dp))
-            WaveTitle(fontSize = 46.sp, amplitude = 4.dp)
+            WaveTitle(fontSize = 46.sp, amplitude = 3.dp)
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = "اسکنر ریزالور DNS",
