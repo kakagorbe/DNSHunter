@@ -179,9 +179,12 @@ private object ScanRuntime {
     val results = mutableStateOf<List<ResolverResult>>(emptyList())
     val live = mutableStateOf<List<ResolverResult>>(emptyList())
     val canResume = mutableStateOf(false)
+    val networkPaused = mutableStateOf(false)
     val finishing = mutableStateOf(false)
     val retesting = mutableStateOf(false)
     var job: Job? = null
+    var networkWaitJob: Job? = null
+    var checkpointChecked: Set<String> = emptySet()
     var retestJob: Job? = null
     var generation = 0
     val checkedIps = mutableSetOf<String>()
@@ -437,6 +440,7 @@ private object Store {
     private const val KEY_LIST_UPDATED = "list_updated_at"
     private const val KEY_GUIDE_SEEN = "guide_seen"
     private const val KEY_SCAN_MODE = "scan_mode_quick"
+    private const val KEY_TARGET_HEALTHY = "target_healthy"
     private const val KEY_BIG_UI = "big_ui"
     private const val KEY_HAPTIC = "button_haptic"
     private const val KEY_SOUND = "button_sound"
@@ -477,6 +481,16 @@ private object Store {
     fun saveQuickMode(context: Context, quick: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_SCAN_MODE, quick).apply()
+    }
+
+    /** صفر یعنی همه لیست؛ عدد یعنی فقط همان تعداد سالم عادی لازم است. */
+    fun loadTargetHealthy(context: Context): Int =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getInt(KEY_TARGET_HEALTHY, 0).coerceIn(0, DnsScanner.MAX_IMPORTED)
+
+    fun saveTargetHealthy(context: Context, target: Int) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putInt(KEY_TARGET_HEALTHY, target.coerceIn(0, DnsScanner.MAX_IMPORTED)).apply()
     }
 
     fun loadBigUi(context: Context): Boolean =
@@ -697,15 +711,15 @@ private object Store {
         return array.toString()
     }
 
-    data class PausedScan(val checked: Set<String>, val live: List<ResolverResult>, val onlyIps: List<String>?, val network: String, val domain: String = "", val quick: Boolean = false)
-    fun encodePaused(checked: Set<String>, live: List<ResolverResult>, onlyIps: List<String>?, network: String, domain: String = "", quick: Boolean = false): String {
+    data class PausedScan(val checked: Set<String>, val live: List<ResolverResult>, val onlyIps: List<String>?, val network: String, val domain: String = "", val quick: Boolean = false, val targetHealthy: Int = 0)
+    fun encodePaused(checked: Set<String>, live: List<ResolverResult>, onlyIps: List<String>?, network: String, domain: String = "", quick: Boolean = false, targetHealthy: Int = 0): String {
         val root = JSONObject()
         root.put("checked", JSONArray(checked.take(DnsScanner.MAX_IMPORTED)))
         val liveArray = JSONArray(); live.take(MAX_RESULTS_PER_RECORD).forEach { liveArray.put(resultToJson(it).put("pending", it.pending)) }
         root.put("live", liveArray)
         root.put("onlyIps", JSONArray(onlyIps.orEmpty().take(DnsScanner.MAX_IMPORTED)))
         root.put("hasOnly", onlyIps != null)
-        root.put("network", network.take(80)); root.put("domain", domain.take(253)); root.put("quick", quick)
+        root.put("network", network.take(80)); root.put("domain", domain.take(253)); root.put("quick", quick); root.put("targetHealthy", targetHealthy.coerceIn(0, DnsScanner.MAX_IMPORTED))
         return root.toString()
     }
     fun decodePaused(text: String): PausedScan? = try {
@@ -718,7 +732,7 @@ private object Store {
         }.distinctBy { it.ip }
         val onlyArray = root.optJSONArray("onlyIps") ?: JSONArray()
         val only = if (root.optBoolean("hasOnly")) (0 until minOf(onlyArray.length(), DnsScanner.MAX_IMPORTED)).mapNotNull { onlyArray.optString(it).takeIf { ip -> DnsScanner.isValidIpv4(ip) } }.distinct() else null
-        if (checked.isEmpty() && live.isEmpty()) null else PausedScan(checked, live, only, root.optString("network"), root.optString("domain"), root.optBoolean("quick"))
+        if (checked.isEmpty() && live.isEmpty()) null else PausedScan(checked, live, only, root.optString("network"), root.optString("domain"), root.optBoolean("quick"), root.optInt("targetHealthy").coerceIn(0, DnsScanner.MAX_IMPORTED))
     } catch (_: Exception) { null }
 
     fun loadHistory(context: Context): List<ScanRecord> {
@@ -997,7 +1011,7 @@ private fun detectNetworkKey(context: Context): String {
             NetworkCapabilities.TRANSPORT_VPN, NetworkCapabilities.TRANSPORT_WIFI,
             NetworkCapabilities.TRANSPORT_CELLULAR, NetworkCapabilities.TRANSPORT_ETHERNET
         ).filter { caps?.hasTransport(it) == true }.joinToString(",")
-        "${network.networkHandle}:$transports"
+        "${network.networkHandle}:$transports:${caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true}"
     } catch (_: Exception) { detectNetwork(context) }
 }
 
@@ -2164,6 +2178,8 @@ private fun DnsHunterApp(
         }
     }
     var quickMode by remember { mutableStateOf(Store.loadQuickMode(context)) }
+    var targetHealthy by remember { mutableIntStateOf(Store.loadTargetHealthy(context)) }
+    var networkPaused by ScanRuntime.networkPaused
     var qualityInfo by remember { mutableStateOf<ResolverResult?>(null) }
     var answerDetail by remember { mutableStateOf<ResolverAnswerDetail?>(null) }
     var answerDetailLoading by remember { mutableStateOf(false) }
@@ -2206,6 +2222,8 @@ private fun DnsHunterApp(
                         ?: if (DnsScanner.looksLikeConfig(paused.domain)) "" else paused.domain
                 }
                 quickMode = paused.quick
+                targetHealthy = paused.targetHealthy
+                ScanRuntime.checkpointChecked = paused.checked
                 canResume = paused.network.isBlank() || paused.network.substringBefore(" •") == detectNetwork(context).substringBefore(" •")
             }
         }
@@ -2497,21 +2515,29 @@ private fun DnsHunterApp(
     fun saveCheckpoint(network: String = networkLabel) {
         val checkedSnapshot = synchronized(checkedLock) { checkedIps.toSet() }
         val liveSnapshot = synchronized(liveLock) { liveBuffer.values.toList() }
+        ScanRuntime.checkpointChecked = checkedSnapshot
         if (checkedSnapshot.isEmpty() && liveSnapshot.isEmpty()) return
+        val targetSnapshot = targetHealthy
+        val onlySnapshot = resumeOnlyIps
+        val domainSnapshot = tunnelDomain
+        val quickSnapshot = quickMode
         scanScope.launch(Dispatchers.IO) {
-            Store.savePausedScan(context.applicationContext, Store.encodePaused(checkedSnapshot, liveSnapshot, resumeOnlyIps, network, tunnelDomain, quickMode))
+            Store.savePausedScan(context.applicationContext, Store.encodePaused(checkedSnapshot, liveSnapshot, onlySnapshot, network, domainSnapshot, quickSnapshot, targetSnapshot))
         }
     }
 
     fun stopScan() {
         finishing = false
+        networkPaused = false
+        ScanRuntime.networkWaitJob?.cancel()
+        ScanRuntime.networkWaitJob = null
         generation++
         scanJob?.cancel()
         scanJob = null
         scanning = false
         ScanService.stop(context)
         // ادامه از همان‌جا ممکن است؛ بررسی‌شده‌ها و سالم‌ها نگه داشته می‌شوند.
-        canResume = synchronized(checkedLock) { checkedIps.isNotEmpty() }
+        canResume = synchronized(checkedLock) { checkedIps.isNotEmpty() } || synchronized(liveLock) { liveBuffer.isNotEmpty() }
         if (canResume) saveCheckpoint()
     }
 
@@ -2525,10 +2551,86 @@ private fun DnsHunterApp(
         if (!scanning) return
         // پایان تک‌ضربه‌ای است؛ زدن دوباره لازم نیست و کاری هم نمی‌کند.
         if (finishing) return
+        if (networkPaused) {
+            // شبکه قطع است ولی پیدا‌شده‌ها همین حالا نهایی می‌شوند.
+            networkPaused = false
+            ScanRuntime.networkWaitJob?.cancel()
+            ScanRuntime.networkWaitJob = null
+            scanning = false
+            infoMessage = null
+            startScan(resumeOnlyIps, resume = true, finishImmediately = true)
+            return
+        }
         // بدون پیام انتظار: سوکت‌های در حال انجام همان لحظه بسته می‌شوند
         // و فقط نتیجه‌های آماده به صفحه نتیجه می‌روند.
         finishAtStage.set(scanStage)
         finishing = true
+    }
+
+    /**
+     * قطع شبکه وسط اسکن: اسکن از اول شروع نمی‌شود. بررسی‌شده‌ها تا
+     * آخرین چک‌پوینت برمی‌گردند تا آی‌پی‌هایی که درست لحظه قطع شبکه
+     * بی‌جواب مانده‌اند الکی حذف نشوند؛ سالم‌های پیدا‌شده می‌مانند.
+     * وقتی همان شبکه برگشت، ادامه خودکار از همان‌جاست. اگر شبکه
+     * دیگری آمد، برای قاطی نشدن نتیجه‌ها منتظر شبکه اول می‌ماند و
+     * کاربر می‌تواند با «توقف» نگهش دارد یا با «پایان» نهایی کند.
+     */
+    fun pauseForNetwork(originalNetwork: String, originalNetworkKey: String, onResume: () -> Unit) {
+        if (networkPaused) return
+        networkPaused = true
+        generation++
+        scanJob?.cancel()
+        scanJob = null
+        synchronized(checkedLock) {
+            checkedIps.clear()
+            checkedIps.addAll(ScanRuntime.checkpointChecked)
+        }
+        publishLive()
+        saveCheckpoint(originalNetwork)
+        val percent = if (total > 0) checked * 100 / total else 0
+        infoMessage = "شبکه وسط اسکن قطع شد؛ اسکن نگه داشته شد. وقتی شبکه برگردد، از همان‌جا ادامه می‌دهد و از اول شروع نمی‌شود."
+        ScanService.updateProgress(
+            context.applicationContext, percent,
+            "شبکه قطع شد؛ اسکن نگه داشته شد و با برگشت شبکه از همان‌جا ادامه می‌دهد"
+        )
+        ScanRuntime.networkWaitJob?.cancel()
+        ScanRuntime.networkWaitJob = scanScope.launch {
+            var toldDifferentNetwork = false
+            while (networkPaused) {
+                delay(1000)
+                val nowNetwork = detectNetwork(context)
+                networkLabel = nowNetwork
+                if (nowNetwork == "بدون شبکه") continue
+                val sameNetwork = nowNetwork.substringBefore(" •") ==
+                    originalNetwork.substringBefore(" •") &&
+                    (!originalNetworkKey.endsWith(":true") ||
+                        detectNetworkKey(context).endsWith(":true"))
+                if (sameNetwork) {
+                    networkPaused = false
+                    ScanRuntime.networkWaitJob = null
+                    scanning = false
+                    infoMessage = null
+                    Toast.makeText(
+                        context,
+                        "شبکه برگشت؛ اسکن از همان‌جا ادامه دارد",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    ScanService.updateProgress(
+                        context.applicationContext, percent,
+                        "شبکه برگشت؛ ادامه اسکن از همان‌جا"
+                    )
+                    onResume()
+                    break
+                } else if (!toldDifferentNetwork) {
+                    toldDifferentNetwork = true
+                    infoMessage = "شبکه عوض شد ($originalNetwork به $nowNetwork)؛ برای قاطی نشدن نتیجه‌ها اسکن نگه داشته شد و منتظر برگشت شبکه اول است. اگر نمی‌خواهی صبر کنی، «پایان» را بزن تا همین پیدا‌شده‌ها نتیجه شوند یا «توقف» را بزن."
+                    ScanService.updateProgress(
+                        context.applicationContext, percent,
+                        "شبکه عوض شد؛ اسکن نگه داشته شد و منتظر برگشت شبکه اول است"
+                    )
+                }
+            }
+        }
     }
 
     fun startScan(onlyIps: List<String>? = null, resume: Boolean = false, finishImmediately: Boolean = false) {
@@ -2571,6 +2673,7 @@ private fun DnsHunterApp(
         if (resume) {
             seedAlive = liveResults
             skipIps = synchronized(checkedLock) { checkedIps.toSet() }
+            ScanRuntime.checkpointChecked = skipIps
             canResume = false
         } else {
             results = emptyList()
@@ -2578,6 +2681,7 @@ private fun DnsHunterApp(
             synchronized(liveLock) { liveBuffer.clear() }
             synchronized(checkedLock) { checkedIps.clear() }
             resumeOnlyIps = onlyIps
+            ScanRuntime.checkpointChecked = emptySet()
             Store.clearPausedScan(context.applicationContext)
             seedAlive = emptyList()
             skipIps = emptySet()
@@ -2590,15 +2694,14 @@ private fun DnsHunterApp(
                 delay(300)
                 if (++flushTicks % 17 == 0) saveCheckpoint(scanNetwork)
                 if (liveDirty && myGeneration == generation) publishLive()
-                // تغییر شبکه وسط اسکن: اسکن می‌ایستد و ساده گفته می‌شود چه شد.
+                // قطع/تغییر شبکه وسط اسکن: چک‌پوینت نگه داشته می‌شود و
+                // با برگشت همان شبکه، ادامه از همان‌جاست، نه از اول.
                 val nowNetwork = detectNetwork(context)
                 if (myGeneration == generation && detectNetworkKey(context) != scanNetworkKey) {
-                    stopScan()
-                    canResume = false
-                    Store.clearPausedScan(context.applicationContext)
-                    synchronized(checkedLock) { checkedIps.clear() }
                     networkLabel = nowNetwork
-                    infoMessage = "شبکه وسط اسکن عوض شد ($scanNetwork به $nowNetwork)، برای همین اسکن ایستاد. روی شبکه جدید دوباره اسکن بزن تا نتیجه درست باشد."
+                    pauseForNetwork(scanNetwork, scanNetworkKey) {
+                        startScan(resumeOnlyIps, resume = true)
+                    }
                     break
                 }
             }
@@ -2640,6 +2743,7 @@ private fun DnsHunterApp(
                         synchronized(checkedLock) { checkedIps.add(ip) }
                     },
                     finishAtStage = finishAtStage,
+                    targetHealthy = targetHealthy,
                     onAlive = { result ->
                         if (myGeneration == generation) {
                             synchronized(liveLock) {
@@ -2673,7 +2777,18 @@ private fun DnsHunterApp(
                     canResume = false
                     finishing = false
                     synchronized(checkedLock) { checkedIps.clear() }
-                    if (outcome.partial) {
+                    if (outcome.targetReached) {
+                        val confirmed = outcome.results.count { it.domainOk }
+                        Toast.makeText(
+                            context,
+                            if (DnsScanner.effectiveTunnelDomain(tunnelDomain) != null) {
+                                "تعداد سالم عادی کامل شد؛ مرحله سخت‌گیرانه همان‌ها را تست کرد و ${fa(confirmed)} تا برای دامنه‌ات تأیید شدند"
+                            } else {
+                                "به تعداد سالم خواسته‌شده رسیدیم؛ بقیه لیست تست نشد"
+                            },
+                            Toast.LENGTH_LONG
+                        ).show()
+                    } else if (outcome.partial) {
                         Toast.makeText(
                             context,
                             if (outcome.results.isEmpty()) {
@@ -2837,6 +2952,12 @@ private fun DnsHunterApp(
                         quickMode = quick
                         Store.saveQuickMode(context, quick)
                     },
+                    targetHealthy = targetHealthy,
+                    onTargetHealthyChange = { target ->
+                        targetHealthy = target.coerceIn(0, DnsScanner.MAX_IMPORTED)
+                        Store.saveTargetHealthy(context, targetHealthy)
+                    },
+                    networkPaused = networkPaused,
                     canResume = canResume,
                     onResume = { startScan(resumeOnlyIps, resume = true) },
                     finishing = finishing,
@@ -3729,6 +3850,9 @@ private fun ScanScreen(
     onQuickRetestBest: () -> Unit,
     quickMode: Boolean,
     onQuickModeChange: (Boolean) -> Unit,
+    targetHealthy: Int,
+    onTargetHealthyChange: (Int) -> Unit,
+    networkPaused: Boolean,
     canResume: Boolean,
     onResume: () -> Unit,
     finishing: Boolean,
@@ -3756,6 +3880,8 @@ private fun ScanScreen(
         "«تست سریع \u2066DNS\u2069 های معروف» برای انتخاب فوری است؛ برای پیدا کردن بهترین ریزالور همین شبکه، اسکن اصلی دقیق‌تر است.",
         "برای وای‌فای و دیتای گوشی جدا اسکن بزن؛ سالم هر شبکه فرق می‌کند.",
         "اسکن سریع بخشی از لیست را زودتر بررسی می‌کند؛ اسکن کامل همه لیست را دقیق‌تر و کندتر.",
+        "در «چند سالم می‌خوای؟» اگر عدد انتخاب کنی، اسکن عادی به محض پیدا کردن همان تعداد سالم می‌ایستد و بقیه لیست را تست نمی‌کند؛ «همه» یعنی کل لیست. مرحله سخت‌گیرانه، اگر دامنه داشته باشی، فقط همان سالم‌ها را تست می‌کند.",
+        "اگر شبکه وسط اسکن قطع شود، برنامه خبر می‌دهد، اسکن را نگه می‌دارد و وقتی همان شبکه برگشت از همان‌جا ادامه می‌دهد؛ از اول شروع نمی‌شود.",
         "وسط اسکن می‌توانی بروی برنامه دیگر؛ اسکن ادامه دارد. اعلان پیشرفت فقط بیرون برنامه می‌آید و وقتی برگردی پنهان می‌شود.",
         "اگر اسکن را متوقف کردی، با «ادامه اسکن از همان‌جا» از همان نقطه ادامه می‌دهد.",
         "اگر همین پیدا‌شده‌ها کافی است، «پایان و دیدن نتیجه‌ها» بقیه را رد می‌کند و فقط همان‌ها را به نتیجه می‌برد.",
@@ -4025,6 +4151,89 @@ private fun ScanScreen(
                         fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
                     )
                     Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        "چند سالم می‌خوای؟",
+                        fontSize = 12.sp, fontWeight = FontWeight.Black, color = palette.ink
+                    )
+                    Spacer(modifier = Modifier.height(5.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(0 to "همه", 10 to "۱۰", 25 to "۲۵", 50 to "۵۰", 100 to "۱۰۰").forEach { (value, title) ->
+                            val active = targetHealthy == value
+                            TactileButton(
+                                text = title,
+                                background = if (active) PrimaryBg else palette.softBg,
+                                lip = if (active) PrimaryLip else palette.softBorder,
+                                textColor = if (active) Color.White else palette.softText,
+                                onClick = { onTargetHealthyChange(value) },
+                                modifier = Modifier.weight(if (value == 0) 1.25f else 0.75f),
+                                height = 40.dp, radius = 999.dp, fontSize = 12.5f,
+                                shadowDepth = 3.dp, pressDepth = 2.dp
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    var customTargetText by remember(targetHealthy) {
+                        mutableStateOf(
+                            if (targetHealthy > 0 && targetHealthy !in listOf(10, 25, 50, 100)) {
+                                fa(targetHealthy)
+                            } else ""
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = customTargetText,
+                            onValueChange = { input ->
+                                customTargetText = input.filter { ch ->
+                                    ch.isDigit() || ch in '۰'..'۹' || ch in '٠'..'٩'
+                                }.take(5)
+                            },
+                            placeholder = { Text("تعداد دلخواه، مثلاً ۳۰") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = palette.ink,
+                                unfocusedTextColor = palette.ink,
+                                focusedBorderColor = PrimaryBg,
+                                unfocusedBorderColor = palette.softBorder,
+                                focusedContainerColor = palette.card,
+                                unfocusedContainerColor = palette.card,
+                                cursorColor = PrimaryBg
+                            )
+                        )
+                        TactileButton(
+                            text = "اعمال",
+                            background = PrimaryBg,
+                            lip = PrimaryLip,
+                            onClick = {
+                                val value = parseFaInt(customTargetText)
+                                if (value != null && value in 1..DnsScanner.MAX_IMPORTED) {
+                                    onTargetHealthyChange(value)
+                                }
+                            },
+                            modifier = Modifier.width(62.dp),
+                            height = 40.dp, radius = 12.dp, fontSize = 12.5f,
+                            shadowDepth = 3.dp, pressDepth = 2.dp,
+                            enabled = (parseFaInt(customTargetText) ?: 0) in 1..DnsScanner.MAX_IMPORTED
+                        )
+                    }
+                    Text(
+                        when {
+                            targetHealthy == 0 ->
+                                "«همه» یعنی کل لیست تست می‌شود."
+                            hasTunnelDomain ->
+                                "اسکن عادی با ${fa(targetHealthy)} سالم می‌ایستد؛ مرحله سخت‌گیرانه فقط همان‌ها را تست می‌کند."
+                            else ->
+                                "اسکن عادی با ${fa(targetHealthy)} سالم می‌ایستد و بقیه لیست تست نمی‌شود."
+                        },
+                        fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
                     if (canResume) {
                         TactileButton(
                             text = "ادامه اسکن از همان‌جا",
@@ -4133,7 +4342,7 @@ private fun ScanScreen(
                     Text(
                         buildAnnotatedString {
                             withStyle(SpanStyle(color = palette.successText)) {
-                                append("سالم: ${fa(healthyCount)}")
+                                append(if (targetHealthy > 0) "سالم: ${fa(healthyCount)} از ${fa(targetHealthy)}" else "سالم: ${fa(healthyCount)}")
                             }
                             append(" · بررسی‌شده: ${fa(checked)}")
                         },
@@ -4143,10 +4352,20 @@ private fun ScanScreen(
                     )
                 }
 
+                if (networkPaused) {
+                    Spacer(modifier = Modifier.height(7.dp))
+                    Text(
+                        "شبکه قطع شد؛ اسکن نگه داشته شد و با برگشت همان شبکه از همان‌جا ادامه می‌دهد.",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = palette.warningText
+                    )
+                }
                 if (scanning) {
                     Spacer(modifier = Modifier.height(7.dp))
                     Text(
                         when {
+                            networkPaused -> "منتظر برگشت شبکه… پیدا‌شده‌ها نگه داشته شده‌اند"
                             !hasTunnelDomain -> "دامنه تونل وارد نشده؛ مرحله سخت‌گیرانه رد می‌شود"
                             scanStage == 1 -> "مرحله ۱ از ۲: پیدا کردن ریزالورهای سالم"
                             else -> "مرحله ۲ از ۲: تست سخت‌گیرانه دامنه تونل"

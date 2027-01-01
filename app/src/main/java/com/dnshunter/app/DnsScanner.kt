@@ -77,7 +77,9 @@ data class ScanOutcome(
     /** کاربر زودتر پایان داده و فقط پیدا‌شده‌های تا همان لحظه آمده‌اند. */
     val partial: Boolean = false,
     /** دامنه تونل وارد نشده، پس مرحله سخت‌گیرانه رد شده است. */
-    val strictSkipped: Boolean = false
+    val strictSkipped: Boolean = false,
+    /** تعداد سالم عادی خواسته‌شده کامل شده و بقیه لیست تست نشده است. */
+    val targetReached: Boolean = false
 )
 
 /** وضعیت ساده شبکه قبل از اسکن؛ جزئیات تخصصی فقط داخل تریگر اختیاری می‌آید. */
@@ -839,7 +841,12 @@ object DnsScanner {
          * سالم‌های پیدا‌شده تست عمیق شوند؛ ۲ یعنی بقیه تست عمیق هم رد
          * شود و فقط نتیجه‌های کامل‌شده نهایی شوند.
          */
-        finishAtStage: AtomicInteger = AtomicInteger(0)
+        finishAtStage: AtomicInteger = AtomicInteger(0),
+        /**
+         * تعداد سالم عادی خواسته‌شده؛ صفر یعنی همه لیست. مرحله
+         * سخت‌گیرانه، اگر دامنه باشد، فقط همین سالم‌ها را تست می‌کند.
+         */
+        targetHealthy: Int = 0
     ): ScanOutcome {
         val allResolvers = onlyIps?.filter { isValidIpv4(it) && !isPrivateOrReserved(ipToLong(it) ?: 0L) }?.distinct()
             ?: withContext(Dispatchers.IO) { loadResolvers(context) }
@@ -853,7 +860,11 @@ object DnsScanner {
         val resolvers = scoped.filterNot { it in skipIps }
         val total = resolvers.size
         val checked = AtomicInteger(0)
-        val healthy = AtomicInteger(0)
+        val seedDistinct = seedAlive
+            .filter { isValidIpv4(it.ip) && !isPrivateOrReserved(ipToLong(it.ip) ?: 0L) }
+            .distinctBy { it.ip }
+        val healthy = AtomicInteger(seedDistinct.size)
+        val target = targetHealthy.coerceIn(0, MAX_IMPORTED)
         val skippedStageOne = AtomicInteger(0)
         val skippedStageTwo = AtomicInteger(0)
         val semaphore = Semaphore(CONCURRENCY)
@@ -902,11 +913,13 @@ object DnsScanner {
         val nonce = buildString {
             repeat(12) { append("abcdefghijklmnopqrstuvwxyz0123456789".random()) }
         }
-        onProgress(1, 0, total, 0)
+        onProgress(1, 0, total, healthy.get())
         try {
-            // مرحله ۱: زنده بودن و درستی جواب روی کل لیست
-            val alive = coroutineScope {
-                resolvers.map { ip ->
+            // مرحله ۱: زنده بودن و درستی جواب. وقتی کاربر تعداد سالم
+            // مشخصی خواسته، لیست دسته‌دسته جلو می‌رود و به محض کامل
+            // شدن همان تعداد، بقیه لیست اصلاً تست نمی‌شود.
+            suspend fun probeBatch(batch: List<String>): List<Pair<String, Long>> = coroutineScope {
+                batch.map { ip ->
                     async(scanDispatcher) {
                         semaphore.withPermit {
                             coroutineContext.ensureActive()
@@ -924,6 +937,9 @@ object DnsScanner {
                                     ?.takeIf { it.rcode == RCODE_NOERROR && it.hasA && !it.truncated }
                                     ?.pingMs
                             }
+                            // قطع شبکه/توقف وسط پرسش یعنی این آی‌پی هنوز
+                            // بررسی نشده؛ در ادامه از همان‌جا دوباره تست می‌شود.
+                            if (cancelled.get()) return@withPermit null
                             onCheckedIp(ip)
                             val doneCount = checked.incrementAndGet()
                             if (ping != null) {
@@ -937,47 +953,76 @@ object DnsScanner {
                     }
                 }.awaitAll()
             }.filterNotNull()
+
+            val alive: List<Pair<String, Long>> = if (target > 0) {
+                val found = mutableListOf<Pair<String, Long>>()
+                var index = 0
+                while (seedDistinct.size + found.size < target &&
+                    index < resolvers.size && finishAtStage.get() != 1
+                ) {
+                    val needed = target - seedDistinct.size - found.size
+                    val batchSize = (needed * 3).coerceIn(CONCURRENCY, CONCURRENCY * 4)
+                    val batch = resolvers.subList(index, minOf(index + batchSize, resolvers.size))
+                    index += batch.size
+                    found += probeBatch(batch)
+                }
+                found
+            } else {
+                probeBatch(resolvers)
+            }
             // ادامه اسکن: سالم‌های قبل از توقف هم وارد تست عمیق می‌شوند.
-            val aliveAll = (seedAlive.filter { isValidIpv4(it.ip) && !isPrivateOrReserved(ipToLong(it.ip) ?: 0L) }.map { it.ip to it.pingMs } + alive)
+            val aliveAll = (seedDistinct.map { it.ip to it.pingMs } + alive)
                 .distinctBy { it.first }
+            val targetReached = target > 0 && aliveAll.size >= target && finishAtStage.get() == 0
             // پایان تک‌ضربه‌ای در مرحله ۱: فقط ۱۰۰ سالمِ سریع‌تر تست
             // عمیق می‌شوند تا نتیجه همان یک بار زدن آماده شود و کاربر
             // مجبور نشود در مرحله ۲ دوباره «پایان» بزند.
             val aliveScoped = when {
+                target > 0 -> aliveAll.sortedBy { it.second }
+                    .take(if (finishAtStage.get() == 1) minOf(target, 100) else target)
                 finishAtStage.get() == 1 -> aliveAll.sortedBy { it.second }.take(100)
                 quick -> aliveAll.sortedBy { it.second }.take(400)
                 else -> aliveAll
             }
 
             val strictDomain = tunnelDomain?.let { effectiveTunnelDomain(it) }
+            // نتیجه‌های کامل‌شده قبل از قطع شبکه/توقف دوباره تست نمی‌شوند.
+            val aliveScopedIps = aliveScoped.map { it.first }.toSet()
+            val seedCompleted = seedDistinct.filter { result ->
+                !result.pending && result.ip in aliveScopedIps &&
+                    if (strictDomain == null) result.strictSkipped else result.domainProbesTotal > 0
+            }
+            val seedCompletedIps = seedCompleted.map { it.ip }.toSet()
+            val deepCandidates = aliveScoped.filterNot { it.first in seedCompletedIps }
             if (strictDomain == null) {
                 // دامنه تونل وارد نشده؛ مرحله سخت‌گیرانه رد می‌شود و
                 // نتیجه‌ها فقط پاسخ‌دهنده‌اند، نه تأییدشده برای تونل.
-                val basic = aliveScoped
-                    .map { (ip, ping) ->
+                val basic = (seedCompleted + deepCandidates.map { (ip, ping) ->
                         ResolverResult(ip = ip, pingMs = ping, score = basicScore(ping))
-                    }
+                    })
+                    .distinctBy { it.ip }
                     .sortedWith(compareBy<ResolverResult> { it.pingMs }.thenByDescending { it.score })
-                basic.forEach(onFound)
+                basic.filterNot { it.ip in seedCompletedIps }.forEach(onFound)
                 onProgress(2, basic.size, basic.size, basic.size)
                 return ScanOutcome(
                     results = basic,
                     hijackedCount = 0,
                     partial = finishAtStage.get() != 0 || skippedStageOne.get() > 0,
-                    strictSkipped = true
+                    strictSkipped = true,
+                    targetReached = targetReached
                 )
             }
 
             // مرحله ۲ سخت‌گیرانه: فقط با دامنه تونل و فقط روی سالم‌ها.
             val deepTotal = aliveScoped.size
-            val deepChecked = AtomicInteger(0)
-            val goodCount = AtomicInteger(0)
+            val deepChecked = AtomicInteger(seedCompleted.size)
+            val goodCount = AtomicInteger(seedCompleted.size)
             val hijackedCount = AtomicInteger(0)
             val deepSemaphore = Semaphore(DEEP_CONCURRENCY)
             currentStage.set(2)
-            onProgress(2, 0, deepTotal, 0)
+            onProgress(2, deepChecked.get(), deepTotal, goodCount.get())
             val results = coroutineScope {
-                aliveScoped.map { (ip, ping) ->
+                deepCandidates.map { (ip, ping) ->
                     async(scanDispatcher) {
                         deepSemaphore.withPermit {
                             coroutineContext.ensureActive()
@@ -990,7 +1035,7 @@ object DnsScanner {
                                 return@withPermit null
                             }
                             val result = deepTest(ip, ping, nonce, activeSockets, cancelled, strictDomain, finishAtStage)
-                            if (result == null && finishAtStage.get() != 2) hijackedCount.incrementAndGet()
+                            if (result == null && finishAtStage.get() != 2 && !cancelled.get()) hijackedCount.incrementAndGet()
                             val doneCount = deepChecked.incrementAndGet()
                             if (result != null) {
                                 goodCount.incrementAndGet()
@@ -1004,7 +1049,7 @@ object DnsScanner {
             }.filterNotNull()
 
             // با دامنه تونل، تأییدشده‌های همان دامنه اول می‌آیند.
-            val sorted = results.sortedWith(
+            val sorted = (seedCompleted + results).distinctBy { it.ip }.sortedWith(
                 compareByDescending<ResolverResult> { it.domainOk }
                     .thenByDescending { it.domainProbesPassed }
                     .thenByDescending { it.strictPassed }
@@ -1016,7 +1061,8 @@ object DnsScanner {
             return ScanOutcome(
                 results = sorted,
                 hijackedCount = hijackedCount.get(),
-                partial = finishAtStage.get() != 0 || skippedStageOne.get() > 0 || skippedStageTwo.get() > 0
+                partial = finishAtStage.get() != 0 || skippedStageOne.get() > 0 || skippedStageTwo.get() > 0,
+                targetReached = targetReached
             )
         } finally {
             finishWatcher.cancel()
