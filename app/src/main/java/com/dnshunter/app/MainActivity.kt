@@ -1868,7 +1868,7 @@ private fun GuideDialog(onClose: () -> Unit) {
     val pages = listOf(
         "۱. VPN را خاموش کن" to "قبل از اسکن، VPN و برنامه‌های تونل را خاموش کن تا نتیجه مال شبکه واقعی خودت باشد.",
         "۲. اسکن بزن و صبر کن" to "دکمه سبز را بزن. سالم‌ها همان لحظه زیر نوار پیشرفت می‌آیند؛ اسکن کامل چند دقیقه طول می‌کشد.",
-        "۳. بهترین‌ها را کپی کن" to "در صفحه نتیجه «بهترین انتخاب برای من» را بزن، بعد لیست کپی‌شده را در SlipNet یا WhiteDNS بگذار."
+        "۳. بهترین‌ها را کپی کن" to "در صفحه نتیجه «کپی ۱۰ بهترین» را بزن، بعد لیست کپی‌شده را در SlipNet یا WhiteDNS بگذار."
     )
     Box(
         modifier = Modifier
@@ -2442,22 +2442,22 @@ private fun ResultsScreen(
         Spacer(modifier = Modifier.height(8.dp))
 
         TactileButton(
-            text = "بهترین انتخاب برای من",
+            text = "کپی ${fa(minOf(10, filtered.size))} بهترین",
             background = SuccessBg,
             lip = SuccessLip,
             onClick = {
-                val best = results.sortedWith(
+                val best = filtered.sortedWith(
                     compareByDescending<ResolverResult> { it.domainOk }
                         .thenByDescending { it.score }
                         .thenBy { it.pingMs }
                 ).take(10)
                 onCopyIps(
                     best.map { it.ip },
-                    "${fa(best.size)} بهترین برای تو کپی شد؛ در برنامه تونل بگذارشان"
+                    "${fa(best.size)} بهترین ریزالور کپی شد؛ در برنامه تونل بگذارشان"
                 )
             },
             modifier = Modifier.fillMaxWidth(),
-            enabled = results.isNotEmpty()
+            enabled = filtered.isNotEmpty()
         )
         Spacer(modifier = Modifier.height(7.dp))
 
@@ -2631,14 +2631,21 @@ private fun ResultsScreen(
                     .padding(top = 7.dp)
             ) {
                 TactileButton(
-                    text = "کپی بهترین‌ها (${fa(minOf(10, filtered.size))} تا)",
+                    text = "بهترین انتخاب برای من (۱ تا)",
                     background = PrimaryBg,
                     lip = PrimaryLip,
                     onClick = {
-                        onCopyIps(
-                            filtered.take(10).map { it.ip },
-                            "${fa(minOf(10, filtered.size))} ریزالور اول کپی شد"
-                        )
+                        val best = filtered.sortedWith(
+                            compareByDescending<ResolverResult> { it.domainOk }
+                                .thenByDescending { it.score }
+                                .thenBy { it.pingMs }
+                        ).firstOrNull()
+                        if (best != null) {
+                            onCopyIps(
+                                listOf(best.ip),
+                                "بهترین ریزالور کپی شد: ${best.ip}"
+                            )
+                        }
                     },
                     modifier = Modifier.fillMaxWidth(),
                     height = 44.dp, radius = 12.dp, fontSize = 13f,
