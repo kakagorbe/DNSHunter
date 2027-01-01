@@ -518,6 +518,9 @@ private object Store {
         .put("long", r.longNameOk)
         .put("txt", r.txtOk)
         .put("domain", r.domainOk)
+        .put("domainPassed", r.domainProbesPassed)
+        .put("domainTotal", r.domainProbesTotal)
+        .put("domainPing", r.domainPingMs)
 
     private fun resultFromJson(r: JSONObject): ResolverResult = ResolverResult(
         ip = r.getString("ip"),
@@ -527,7 +530,10 @@ private object Store {
         ednsOk = r.optBoolean("edns"),
         longNameOk = r.optBoolean("long"),
         txtOk = r.optBoolean("txt"),
-        domainOk = r.optBoolean("domain")
+        domainOk = r.optBoolean("domain"),
+        domainProbesPassed = r.optInt("domainPassed"),
+        domainProbesTotal = r.optInt("domainTotal"),
+        domainPingMs = r.optLong("domainPing", -1)
     )
 
     fun loadFavorites(context: Context): List<ResolverResult> {
@@ -1210,7 +1216,12 @@ private fun ResolverRow(
                     .padding(horizontal = 9.dp, vertical = 2.dp)
             ) {
                 Text(
-                    "✓ به دامنه‌ات می‌رسد",
+                    if (result.domainProbesTotal > 0) {
+                        "✓ برای دامنه‌ات تأیید شد · ${fa(result.domainProbesPassed)}/${fa(result.domainProbesTotal)}" +
+                            if (result.domainPingMs >= 0) " · ${fa(result.domainPingMs)}ms" else ""
+                    } else {
+                        "✓ برای دامنه‌ات تأیید شد"
+                    },
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Black,
                     color = palette.chipExcellentText
@@ -2053,7 +2064,20 @@ private fun DnsHunterApp(
                 appendLine(if (result.ednsOk) "✓ پاسخ بزرگ می‌فرستد؛ برای تونل سریع‌تر است" else "• پاسخ بزرگ نمی‌فرستد")
                 appendLine(if (result.longNameOk) "✓ نام بلند شبیه ترافیک تونل را قبول می‌کند" else "• نام بلند را خوب قبول نکرد")
                 appendLine(if (result.txtOk) "✓ رکورد TXT رد می‌کند" else "• رکورد TXT رد نکرد")
-                if (result.domainOk) appendLine("✓ به دامنه تونل خودت می‌رسد")
+                if (result.domainOk) {
+                    appendLine(
+                        "✓ برای دامنه تونل خودت تأیید شد" +
+                            if (result.domainProbesTotal > 0) {
+                                " (${fa(result.domainProbesPassed)} از ${fa(result.domainProbesTotal)} تست دامنه‌ای" +
+                                    if (result.domainPingMs >= 0) "، پینگ دامنه ${fa(result.domainPingMs)} میلی‌ثانیه" else "" +
+                                    ")"
+                            } else {
+                                ""
+                            }
+                    )
+                } else if (result.domainProbesTotal > 0) {
+                    appendLine("• برای دامنه‌ات تأیید نشد (${fa(result.domainProbesPassed)} از ${fa(result.domainProbesTotal)} تست دامنه‌ای قبول شد)")
+                }
                 appendLine()
                 append("امتیاز بالاتر و پینگ کمتر یعنی انتخاب بهتر. این تضمین اتصال نیست؛ بهترین‌ها را در برنامه تونل امتحان کن.")
             },
@@ -2793,7 +2817,8 @@ private fun ScanScreen(
                     "اسکن سریع بخشی از لیست را زودتر بررسی می‌کند؛ اسکن کامل همه لیست را دقیق‌تر و کندتر.",
                     "وسط اسکن می‌توانی بروی برنامه دیگر؛ اسکن ادامه دارد و درصد و تعداد سالم‌ها را در اعلان می‌بینی.",
                     "اگر اسکن را متوقف کردی، با «ادامه اسکن از همان‌جا» از همان نقطه ادامه می‌دهد.",
-                    "اگر همین پیدا‌شده‌ها کافی است، «پایان و دیدن نتیجه‌ها» بقیه را رد می‌کند و فقط همان‌ها را به نتیجه می‌برد."
+                    "اگر همین پیدا‌شده‌ها کافی است، «پایان و دیدن نتیجه‌ها» بقیه را رد می‌کند و فقط همان‌ها را به نتیجه می‌برد.",
+                    "اگر کانفیگت دامنه تونل دارد، قبل از اسکن از تنظیمات واردش کن؛ آن‌وقت هر ریزالور با پرسش‌های رمزگذاری‌شده زیر دامنه خودت تست می‌شود و فقط جواب واقعی از دامنه‌ات نشان تأیید می‌گیرد. بدون دامنه، اسکن عمومی است."
                 )
             )
             Spacer(modifier = Modifier.weight(1f))
@@ -2846,7 +2871,9 @@ private fun ResultsScreen(
             if (sortByPing) {
                 compareBy<ResolverResult> { it.pingMs }.thenByDescending { it.score }
             } else {
-                compareByDescending<ResolverResult> { it.score }.thenBy { it.pingMs }
+                compareByDescending<ResolverResult> { it.domainOk }
+                    .thenByDescending { it.score }
+                    .thenBy { if (it.domainPingMs >= 0) it.domainPingMs else it.pingMs }
             }
         )
     val resultsList = rememberFollowTop(
@@ -3064,7 +3091,7 @@ private fun ResultsScreen(
                     )
                     if (hasDomainResults || domainOnly) {
                         TactileButton(
-                            text = "فقط رسیده به دامنه‌ام",
+                            text = "فقط تأییدشده برای دامنه‌ام",
                             background = if (domainOnly) PrimaryBg else palette.softBg,
                             lip = if (domainOnly) PrimaryLip else palette.softBorder,
                             textColor = if (domainOnly) Color.White else palette.softText,
@@ -3241,7 +3268,7 @@ private fun ResultsScreen(
                     "دکمه سبز «کپی ۱۰ بهترین» را با همان فیلترهای فعال کپی می‌کند.",
                     "آیکون لغزنده فیلترهاست (پینگ، کیفیت، علاقه‌مندی و جست‌وجو)؛ آیکون اشتراک گزینه‌هاست (کپی همه، خروجی txt، اشتراک و تست سریع).",
                     "بهترین‌ها را در SlipNet یا WhiteDNS بگذار و همان‌جا تست نهایی را بگیر.",
-                    "دامنه تونل لازم نیست؛ بیشتر کاربرها ندارند و اسکن بدون آن کامل است. فقط اگر کانفیگت دامنه داده، از تنظیمات واردش کن تا نشان «به دامنه‌ات می‌رسد» بیاید."
+                    "اگر کانفیگت دامنه تونل دارد حتماً از تنظیمات واردش کن؛ اسکن با همان دامنه تست می‌شود و فقط ریزالورهایی نشان «برای دامنه‌ات تأیید شد» می‌گیرند که جواب واقعی از دامنه‌ات برگردانند. بدون دامنه اسکن عمومی است و برای DNSTT تضمینی نیست."
                 )
             )
             Spacer(modifier = Modifier.weight(1f))
@@ -3655,7 +3682,7 @@ private fun SettingsScreen(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    "فقط اگر کانفیگ یا سرویس‌دهنده‌ات یک دامنه داده، همان را اینجا بچسبان. دامنه‌های عمومی مثل google.com برای این تست فایده‌ای ندارند.",
+                    "اگر کانفیگ یا سرویس‌دهنده‌ات دامنه داده، همان را اینجا بچسبان تا اسکن وابسته به دامنه‌ات شود: پرسش‌های رمزگذاری‌شده زیر دامنه‌ات از هر ریزالور فرستاده می‌شود و فقط جواب واقعی از سرور دامنه‌ات نشان «برای دامنه‌ات تأیید شد» می‌گیرد. دامنه‌های عمومی مثل google.com فایده‌ای ندارند. این تست دست‌دادن کامل تونل نیست، چون کلید تونلت را ندارد.",
                     fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.muted
                 )
                 Spacer(modifier = Modifier.height(8.dp))
@@ -3765,7 +3792,7 @@ private fun SettingsScreen(
                 )
                 Spacer(modifier = Modifier.height(7.dp))
                 Text(
-                    "دامنه تونل لازم نیست؛ فقط اگر کانفیگت دامنه داده از بخش «دامنه تونل (اختیاری)» واردش کن تا در اسکن بعدی رسیدن به آن مشخص شود، هرچند تضمین اتصال نیست.",
+                    "اگر کانفیگت دامنه تونل دارد از بخش «دامنه تونل (اختیاری)» واردش کن تا اسکن با همان دامنه انجام شود؛ بدون دامنه نتیجه عمومی است و برای DNSTT تضمینی نیست.",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = palette.muted
@@ -3922,7 +3949,7 @@ private fun SettingsScreen(
         TipsCard(
             listOf(
                 "ظاهر برنامه را خودکار، روشن یا تیره کن؛ «فونت و دکمه بزرگ» خواندن و زدن را راحت‌تر می‌کند.",
-                "دامنه تونل اختیاری است و بیشتر کاربرها ندارند؛ خالی بماند اسکن کامل کار می‌کند. فقط اگر کانفیگت دامنه داده همان را بچسبان، نه دامنه‌هایی مثل google.com.",
+                "دامنه تونل اختیاری است و بیشتر کاربرها ندارند؛ خالی بماند اسکن عمومی کار می‌کند. اگر کانفیگت دامنه داده همان را بچسبان تا تست وابسته به دامنه‌ات شود، نه دامنه‌هایی مثل google.com.",
                 "لیست ریزالورها را از اینترنت به‌روز کن یا لیست خودت را از فایل txt و چسباندن وارد کن؛ «پاک کردن لیست من» تو را به لیست پیش‌فرض برمی‌گرداند.",
                 "از تاریخچه و علاقه‌مندی‌ها پشتیبان بگیر تا با عوض کردن گوشی برشان گردانی؛ «راهنمای شروع» هم آموزش اولین اجرا را دوباره نشان می‌دهد."
             )

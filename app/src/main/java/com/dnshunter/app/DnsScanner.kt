@@ -30,8 +30,16 @@ data class ResolverResult(
     val ednsOk: Boolean = false,
     val longNameOk: Boolean = false,
     val txtOk: Boolean = false,
-    /** به دامنه تونل کاربر می‌رسد (فقط وقتی دامنه داده شده). */
+    /**
+     * برای دامنه تونل کاربر تأیید شده: جواب واقعی از مسیر همان دامنه
+     * برگشته است (فقط وقتی دامنه داده شده). دست‌دادن کامل تونل نیست.
+     */
     val domainOk: Boolean = false,
+    /** چند تست دامنه‌ای قبول شده از چند تست (۰ یعنی دامنه‌ای داده نشده). */
+    val domainProbesPassed: Int = 0,
+    val domainProbesTotal: Int = 0,
+    /** پینگ واقعی تا دامنه تونل؛ منفی یعنی اندازه گرفته نشده. */
+    val domainPingMs: Long = -1,
     /** مرحله ۱ پیدا شده ولی هنوز تست عمیق و امتیاز ندارد. */
     val pending: Boolean = false
 ) {
@@ -69,6 +77,9 @@ object DnsScanner {
     private const val EDNS_SIZE = 1232
 
     private const val TYPE_A = 1
+    private const val TYPE_NS = 2
+    private const val TYPE_SOA = 6
+    private const val TYPE_NULL = 10
     private const val TYPE_TXT = 16
     private const val TYPE_OPT = 41
     private const val CLASS_IN = 1
@@ -285,8 +296,11 @@ object DnsScanner {
                 }.awaitAll()
             }.filterNotNull()
 
+            // با دامنه تونل، تأییدشده‌های همان دامنه اول می‌آیند.
             val sorted = results.sortedWith(
-                compareByDescending<ResolverResult> { it.score }.thenBy { it.pingMs }
+                compareByDescending<ResolverResult> { it.domainOk }
+                    .thenByDescending { it.score }
+                    .thenBy { if (it.domainPingMs >= 0) it.domainPingMs else it.pingMs }
             )
             return ScanOutcome(
                 results = sorted,
@@ -348,23 +362,37 @@ object DnsScanner {
         if (cancelled.get()) return null
         val txtOk = txt != null && txt.rcode == RCODE_NOERROR && txt.hasTxt
 
-        // ۵) دامنه تونل کاربر: کوئری زیردامنه تصادفی باید از ریزالور رد شود و
-        // جواب معتبر برگردد؛ این رسیدن به دامنه است، نه تضمین اتصال تونل.
+        // ۵) تست وابسته به دامنه تونل: برای DNSTT پینگ عمومی کافی نیست؛
+        // ریزالور باید پرسش‌های رمزگذاری‌شده زیر دامنه خود کاربر را تا
+        // سرور همان دامنه برساند و جواب واقعی برگرداند.
         var domainOk = false
+        var domainProbesPassed = 0
+        var domainProbesTotal = 0
+        var domainPingMs = -1L
+        var domainScore = 0
         val cleanDomain = tunnelDomain?.let { cleanDomain(it) }
-        if (!cleanDomain.isNullOrEmpty() && isValidDomain(cleanDomain) && !isPublicDomain(cleanDomain)) {
-            val domainResponse = query(
-                ip, "t-$nonce.$cleanDomain", TYPE_A, null,
-                DEEP_TIMEOUT_MS, activeSockets, cancelled
-            )
+        val hasDomain = !cleanDomain.isNullOrEmpty() &&
+            isValidDomain(cleanDomain) && !isPublicDomain(cleanDomain)
+        if (hasDomain) {
+            val domain = cleanDomain!!
+            val probe = domainProbe(ip, domain, nonce, activeSockets, cancelled)
             if (cancelled.get()) return null
-            domainOk = domainResponse != null && !domainResponse.truncated &&
-                (domainResponse.rcode == RCODE_NXDOMAIN ||
-                    domainResponse.rcode == RCODE_NOERROR)
+            domainOk = probe.confirmed
+            domainProbesPassed = probe.passed
+            domainProbesTotal = probe.total
+            domainPingMs = probe.medianPingMs
+            domainScore = probe.score
         }
 
         val bestPing = listOfNotNull(stageOnePingMs, edns?.pingMs).min()
-        val score = scoreOf(bestPing, nxdomainOk, ednsOk, longNameOk, txtOk)
+        val genericScore = scoreOf(bestPing, nxdomainOk, ednsOk, longNameOk, txtOk)
+        // با دامنه، بیشتر امتیاز از تست همان دامنه می‌آید؛ بدون دامنه
+        // امتیاز عمومی سر جایش است و ادعای تأیید دامنه‌ای نداریم.
+        val score = if (hasDomain) {
+            (genericScore * 0.45 + domainScore * 0.55).toInt().coerceIn(0, 100)
+        } else {
+            genericScore
+        }
         return ResolverResult(
             ip = ip,
             pingMs = bestPing,
@@ -373,7 +401,139 @@ object DnsScanner {
             ednsOk = ednsOk,
             longNameOk = longNameOk,
             txtOk = txtOk,
-            domainOk = domainOk
+            domainOk = domainOk,
+            domainProbesPassed = domainProbesPassed,
+            domainProbesTotal = domainProbesTotal,
+            domainPingMs = domainPingMs
+        )
+    }
+
+    private data class DomainProbe(
+        val confirmed: Boolean,
+        val passed: Int,
+        val total: Int,
+        val medianPingMs: Long,
+        val score: Int
+    )
+
+    /** برچسب رمزگذاری‌شده شبیه ترافیک DNSTT: حروف کوچک و رقم‌های ۲ تا ۷. */
+    private fun encodedLabel(seed: String, length: Int): String {
+        val alphabet = "abcdefghijklmnopqrstuvwxyz234567"
+        var state = seed.hashCode().toLong() and 0x7fffffffL
+        return buildString {
+            repeat(length) {
+                state = (state * 1103515245L + 12345L) and 0x7fffffffL
+                append(alphabet[(state % alphabet.length).toInt()])
+            }
+        }
+    }
+
+    private fun encodedName(domain: String, seed: String): String {
+        // دو برچسب بلند؛ اگر دامنه خودش بلند است کوتاه‌تر می‌شوند تا
+        // کل نام از سقف DNS رد نشود.
+        val room = (240 - domain.length).coerceIn(40, 100)
+        val first = room / 2
+        val second = room - first
+        return "${encodedLabel(seed, first)}.${encodedLabel(seed + "x", second)}.$domain"
+    }
+
+    /**
+     * تست واقعی مسیر دامنه تونل از یک ریزالور:
+     * ۱ و ۲) NS و SOA خود دامنه باید از مسیر واگذاری برگردند؛
+     * ۳ تا ۶) چند پرسش رمزگذاری‌شده بلند زیر دامنه با TXT و NULL و A
+     * و اندازه‌های EDNS متفاوت. «تأییدشده» فقط وقتی است که مسیر دامنه
+     * سالم باشد و دست‌کم دو پرسش رمزگذاری‌شده جواب معتبر بگیرند و
+     * دست‌کم یکی نشانه واقعی سرور دامنه داشته باشد: رکورد TXT/NULL در
+     * جواب، یا SOA خود دامنه در بخش مرجع. جواب جعلیِ آی‌پی برای نام
+     * رمزگذاری‌شده نشانه خوبی نیست و قبول نمی‌شود.
+     * این دست‌دادن کامل DNSTT نیست؛ بدون کلید تونل ممکن نیست.
+     */
+    private fun domainProbe(
+        ip: String,
+        domain: String,
+        nonce: String,
+        activeSockets: MutableSet<DatagramSocket>,
+        cancelled: AtomicBoolean
+    ): DomainProbe {
+        val pings = mutableListOf<Long>()
+        var passed = 0
+        val total = 6
+
+        fun ask(name: String, type: Int, edns: Int?): DnsResponse? {
+            if (cancelled.get()) return null
+            val response = query(ip, name, type, edns, DEEP_TIMEOUT_MS, activeSockets, cancelled)
+            if (response != null && !response.truncated) pings.add(response.pingMs)
+            return response
+        }
+
+        // مسیر واگذاری دامنه: NS و SOA باید واقعی برگردند.
+        val ns = ask(domain, TYPE_NS, EDNS_SIZE)
+        val nsOk = ns != null && !ns.truncated &&
+            ns.rcode == RCODE_NOERROR && ns.hasNs
+        if (nsOk) passed++
+        val soa = ask(domain, TYPE_SOA, EDNS_SIZE)
+        val soaOk = soa != null && !soa.truncated &&
+            soa.rcode == RCODE_NOERROR && soa.hasSoa
+        if (soaOk) passed++
+        val apexOk = nsOk || soaOk
+
+        // پرسش‌های رمزگذاری‌شده زیر دامنه، هرکدام نام تازه تا کش دخالت نکند.
+        data class Encoded(val response: DnsResponse?, val type: Int)
+        val encoded = listOf(
+            Encoded(ask(encodedName(domain, "$nonce-a-$ip"), TYPE_TXT, EDNS_SIZE), TYPE_TXT),
+            Encoded(ask(encodedName(domain, "$nonce-b-$ip"), TYPE_NULL, EDNS_SIZE), TYPE_NULL),
+            Encoded(ask(encodedName(domain, "$nonce-c-$ip"), TYPE_TXT, 2048), TYPE_TXT),
+            Encoded(ask(encodedName(domain, "$nonce-d-$ip"), TYPE_A, EDNS_SIZE), TYPE_A)
+        )
+
+        var encodedOk = 0
+        var strong = 0
+        encoded.forEach { (response, type) ->
+            if (response == null || response.truncated) return@forEach
+            if (response.rcode != RCODE_NOERROR && response.rcode != RCODE_NXDOMAIN) {
+                return@forEach
+            }
+            // آی‌پی جعلی برای نام رمزگذاری‌شده یعنی جواب از سرور دامنه
+            // نیامده؛ مگر اینکه نشانه مرجع خود دامنه هم همراهش باشد.
+            val soaOwner = response.soaOwner?.lowercase()
+            val fromDomainZone = soaOwner != null &&
+                (domain == soaOwner || domain.endsWith(".$soaOwner"))
+            val forgedA = type == TYPE_A && response.rcode == RCODE_NOERROR &&
+                response.hasA && !fromDomainZone
+            if (forgedA) return@forEach
+            encodedOk++
+            passed++
+            val hasTunnelRecord =
+                (type == TYPE_TXT && response.hasTxt) ||
+                    (type == TYPE_NULL && response.hasNull)
+            if (hasTunnelRecord || fromDomainZone) strong++
+        }
+
+        val confirmed = apexOk && encodedOk >= 2 && strong >= 1
+        val medianPing = if (pings.isEmpty()) -1L else pings.sorted()[pings.size / 2]
+        // امتیاز دامنه‌ای: مسیر دامنه ۲۵، پرسش‌های رمزگذاری‌شده ۴۰،
+        // نشانه واقعی سرور دامنه ۲۰، سرعت رسیدن به دامنه ۱۵.
+        var score = 0
+        if (nsOk) score += 13
+        if (soaOk) score += 12
+        score += encodedOk * 10
+        if (strong >= 1) score += 12
+        if (strong >= 2) score += 8
+        score += when {
+            medianPing in 0..80 -> 15
+            medianPing in 81..200 -> 11
+            medianPing in 201..450 -> 7
+            medianPing in 451..900 -> 4
+            medianPing > 900 -> 2
+            else -> 0
+        }
+        if (!confirmed) score = minOf(score, 55)
+        return DomainProbe(
+            confirmed = confirmed,
+            passed = passed,
+            total = total,
+            medianPingMs = medianPing,
+            score = score.coerceIn(0, 100)
         )
     }
 
@@ -410,7 +570,12 @@ object DnsScanner {
         val truncated: Boolean,
         val hasA: Boolean,
         val hasTxt: Boolean,
-        val hasOpt: Boolean
+        val hasOpt: Boolean,
+        val hasNs: Boolean = false,
+        val hasSoa: Boolean = false,
+        val hasNull: Boolean = false,
+        /** مالک رکورد SOA در بخش مرجع؛ نشانه جواب از زون خود دامنه. */
+        val soaOwner: String? = null
     )
 
     /**
@@ -576,12 +741,16 @@ object DnsScanner {
         var hasA = false
         var hasTxt = false
         var hasOpt = false
+        var hasNs = false
+        var hasSoa = false
+        var hasNull = false
+        var soaOwner: String? = null
 
         // هر سه بخش جواب، مرجع و اضافی خوانده می‌شوند تا OPT هم پیدا شود.
         val sections = listOf(answerCount, authorityCount, additionalCount)
         sections.forEachIndexed { sectionIndex, count ->
             repeat(count) {
-                val (_, next) = readName(data, length, offset) ?: return null
+                val (owner, next) = readName(data, length, offset) ?: return null
                 if (next + 10 > length) return null
                 val type = u16(data, next)
                 val recordClass = u16(data, next + 2)
@@ -591,6 +760,12 @@ object DnsScanner {
                 if (sectionIndex == 0) {
                     if (type == TYPE_A && recordClass == CLASS_IN && rdLength == 4) hasA = true
                     if (type == TYPE_TXT && recordClass == CLASS_IN && rdLength > 0) hasTxt = true
+                    if (type == TYPE_NULL && recordClass == CLASS_IN && rdLength > 0) hasNull = true
+                }
+                if (type == TYPE_NS && recordClass == CLASS_IN) hasNs = true
+                if (type == TYPE_SOA && recordClass == CLASS_IN) {
+                    hasSoa = true
+                    if (soaOwner == null) soaOwner = owner
                 }
                 if (type == TYPE_OPT) hasOpt = true
                 offset = rdataStart + rdLength
@@ -603,7 +778,11 @@ object DnsScanner {
             truncated = truncated,
             hasA = hasA,
             hasTxt = hasTxt,
-            hasOpt = hasOpt
+            hasOpt = hasOpt,
+            hasNs = hasNs,
+            hasSoa = hasSoa,
+            hasNull = hasNull,
+            soaOwner = soaOwner
         )
     }
 }
