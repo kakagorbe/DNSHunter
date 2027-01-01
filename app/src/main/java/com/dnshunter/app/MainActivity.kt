@@ -392,6 +392,7 @@ private object Store {
     private const val KEY_HISTORY = "history"
     private const val KEY_THEME = "theme_mode"
     private const val KEY_CUSTOM = "custom_resolvers"
+    private const val KEY_SOURCE_LABEL = "resolver_source_label"
     private const val KEY_FAVORITES = "favorites"
     private const val KEY_DOMAIN = "tunnel_domain"
     private const val KEY_LIST_UPDATED = "list_updated_at"
@@ -496,6 +497,16 @@ private object Store {
     fun saveCustomResolvers(context: Context, ips: List<String>) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putString(KEY_CUSTOM, ips.joinToString("\n")).apply()
+    }
+
+    /** اسم منبع فعلی اسکن؛ مثل «همه رنج‌ها» یا «بسته سبک». */
+    fun loadSourceLabel(context: Context): String =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_SOURCE_LABEL, "همه رنج‌ها") ?: "همه رنج‌ها"
+
+    fun saveSourceLabel(context: Context, label: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY_SOURCE_LABEL, label).apply()
     }
 
     fun loadDomain(context: Context): String =
@@ -1458,7 +1469,34 @@ private fun DnsHunterApp(
     var generation by remember { mutableIntStateOf(0) }
     var defaultResolverCount by remember { mutableIntStateOf(DnsScanner.loadResolvers(context).size) }
     var customResolvers by remember { mutableStateOf(Store.loadCustomResolvers(context)) }
+    var sourceLabel by remember { mutableStateOf(Store.loadSourceLabel(context)) }
+    val offlinePacks = remember(defaultResolverCount) { DnsScanner.offlinePacks(context) }
     val resolverCount = if (customResolvers.isNotEmpty()) customResolvers.size else defaultResolverCount
+
+    /** منبع اسکن را عوض می‌کند؛ یا فقط همین‌ها، یا ترکیب با لیست فعلی. */
+    fun useResolverSource(ips: List<String>, label: String, merge: Boolean) {
+        if (ips.isEmpty()) {
+            Toast.makeText(context, "این منبع خالی است", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val current = customResolvers.ifEmpty { DnsScanner.loadResolvers(context) }
+        val next = if (merge) {
+            (current + ips).distinct().take(DnsScanner.MAX_IMPORTED)
+        } else {
+            ips.distinct().take(DnsScanner.MAX_IMPORTED)
+        }
+        // «همه رنج‌ها» بدون ترکیب یعنی همان لیست پیش‌فرض؛ چیزی ذخیره نمی‌شود.
+        customResolvers = if (!merge && label == "همه رنج‌ها") emptyList() else next
+        Store.saveCustomResolvers(context, customResolvers)
+        sourceLabel = if (merge) "$sourceLabel + $label" else label
+        Store.saveSourceLabel(context, sourceLabel)
+        Toast.makeText(
+            context,
+            "منبع اسکن: $sourceLabel — ${fa(next.size)} ریزالور" +
+                if (next.size >= DnsScanner.MAX_IMPORTED) " (تا سقف امن بریده شد)" else "",
+            Toast.LENGTH_LONG
+        ).show()
+    }
     var pendingExport by remember { mutableStateOf("") }
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/plain")
@@ -1527,6 +1565,8 @@ private fun DnsHunterApp(
                 } else {
                     customResolvers = ips
                     Store.saveCustomResolvers(context, ips)
+                    sourceLabel = "لیست واردشده از فایل"
+                    Store.saveSourceLabel(context, sourceLabel)
                     Toast.makeText(
                         context,
                         importSummary(parsed, "از فایل وارد شد"),
@@ -2087,6 +2127,8 @@ private fun DnsHunterApp(
                                 } else {
                                     customResolvers = parsed.ips
                                     Store.saveCustomResolvers(context, parsed.ips)
+                                    sourceLabel = "لیست واردشده از نشانی"
+                                    Store.saveSourceLabel(context, sourceLabel)
                                     Toast.makeText(
                                         context, importSummary(parsed, "از نشانی وارد شد"),
                                         Toast.LENGTH_LONG
@@ -2100,6 +2142,8 @@ private fun DnsHunterApp(
                             } else {
                                 customResolvers = parsed.ips
                                 Store.saveCustomResolvers(context, parsed.ips)
+                                sourceLabel = "لیست واردشده من"
+                                Store.saveSourceLabel(context, sourceLabel)
                                 Toast.makeText(
                                     context, importSummary(parsed, "وارد شد"),
                                     Toast.LENGTH_LONG
@@ -2110,6 +2154,8 @@ private fun DnsHunterApp(
                     onClearCustom = {
                         customResolvers = emptyList()
                         Store.saveCustomResolvers(context, emptyList())
+                        sourceLabel = "همه رنج‌ها"
+                        Store.saveSourceLabel(context, sourceLabel)
                         Toast.makeText(context, "لیست واردشده پاک شد", Toast.LENGTH_SHORT).show()
                     },
                     themeMode = themeMode,
@@ -2133,6 +2179,29 @@ private fun DnsHunterApp(
                     },
                     onBackupImport = {
                         backupImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                    },
+                    offlinePacks = offlinePacks,
+                    sourceLabel = sourceLabel,
+                    onUseSource = { ips, label, merge -> useResolverSource(ips, label, merge) },
+                    lastScanIps = history.firstOrNull()?.results?.map { it.ip }.orEmpty(),
+                    favoriteIps = favorites.map { it.ip },
+                    onExportCurrentList = {
+                        pendingExport = customResolvers
+                            .ifEmpty { DnsScanner.loadResolvers(context) }
+                            .joinToString("\n")
+                        exportLauncher.launch("dnshunter-resolvers.txt")
+                    },
+                    onShareCurrentList = {
+                        val text = customResolvers
+                            .ifEmpty { DnsScanner.loadResolvers(context) }
+                            .joinToString("\n")
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, text)
+                        }
+                        context.startActivity(
+                            Intent.createChooser(intent, "اشتراک لیست ریزالورها")
+                        )
                     }
                 )
             }
@@ -3762,7 +3831,14 @@ private fun SettingsScreen(
     soundEnabled: Boolean,
     onSoundChange: (Boolean) -> Unit,
     onBackupExport: () -> Unit,
-    onBackupImport: () -> Unit
+    onBackupImport: () -> Unit,
+    offlinePacks: List<DnsScanner.ResolverPack>,
+    sourceLabel: String,
+    onUseSource: (List<String>, String, Boolean) -> Unit,
+    lastScanIps: List<String>,
+    favoriteIps: List<String>,
+    onExportCurrentList: () -> Unit,
+    onShareCurrentList: () -> Unit
 ) {
     val palette = LocalPalette.current
     val context = LocalContext.current
@@ -4040,6 +4116,123 @@ private fun SettingsScreen(
 
         Spacer(modifier = Modifier.height(9.dp))
 
+        TriggerSection(title = "بسته‌های آماده آفلاین") {
+            PanelCard(modifier = Modifier.fillMaxWidth()) {
+                var selectedPackId by remember { mutableStateOf("all") }
+                val selectedPack = offlinePacks.firstOrNull { it.id == selectedPackId }
+                Column {
+                    Text(
+                        "بسته‌های آماده آفلاین",
+                        fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = palette.ink
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        "همه رنج‌ها داخل خود برنامه‌اند؛ حتی اگر اینترنت ملی یا قطع باشد، بدون دانلود می‌توانی بسته انتخاب کنی یا از همه استفاده کنی. منبع فعلی: $sourceLabel (${fa(resolverCount)} ریزالور).",
+                        fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                    )
+                    Spacer(modifier = Modifier.height(7.dp))
+                    offlinePacks.forEach { pack ->
+                        val active = pack.id == selectedPackId
+                        TactileButton(
+                            text = "${pack.title} · ${fa(pack.ips.size)}",
+                            background = if (active) PrimaryBg else palette.softBg,
+                            lip = if (active) PrimaryLip else palette.softBorder,
+                            textColor = if (active) Color.White else palette.softText,
+                            onClick = { selectedPackId = pack.id },
+                            modifier = Modifier.fillMaxWidth(),
+                            height = 42.dp, radius = 12.dp, fontSize = 13f,
+                            shadowDepth = 3.dp, pressDepth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.height(5.dp))
+                    }
+                    if (selectedPack != null) {
+                        Text(
+                            "${selectedPack.detail} — ${fa(selectedPack.ips.size)} ریزالور اسکن می‌شود." +
+                                if (selectedPack.ips.size > 10000) " این بسته بزرگ است و اسکنش طولانی می‌شود؛ «پایان و دیدن نتیجه‌ها» وسط اسکن دم دست است." else "",
+                            fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                        )
+                        Spacer(modifier = Modifier.height(7.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TactileButton(
+                                text = "فقط همین بسته",
+                                background = SuccessBg,
+                                lip = SuccessLip,
+                                onClick = { onUseSource(selectedPack.ips, selectedPack.title, false) },
+                                modifier = Modifier.weight(1f),
+                                height = 44.dp, radius = 12.dp, fontSize = 13f,
+                                shadowDepth = 3.dp, pressDepth = 2.dp
+                            )
+                            TactileButton(
+                                text = "ترکیب با فعلی",
+                                background = palette.softBg,
+                                lip = palette.softBorder,
+                                textColor = palette.softText,
+                                onClick = { onUseSource(selectedPack.ips, selectedPack.title, true) },
+                                modifier = Modifier.weight(1f),
+                                height = 44.dp, radius = 12.dp, fontSize = 13f,
+                                shadowDepth = 3.dp, pressDepth = 2.dp
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(7.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TactileButton(
+                            text = "از آخرین اسکن · ${fa(lastScanIps.size)}",
+                            background = palette.softBg,
+                            lip = palette.softBorder,
+                            textColor = palette.softText,
+                            onClick = { onUseSource(lastScanIps, "آخرین اسکن", false) },
+                            modifier = Modifier.weight(1f),
+                            height = 44.dp, radius = 12.dp, fontSize = 12f,
+                            shadowDepth = 3.dp, pressDepth = 2.dp,
+                            enabled = lastScanIps.isNotEmpty()
+                        )
+                        TactileButton(
+                            text = "از علاقه‌مندی‌ها · ${fa(favoriteIps.size)}",
+                            background = palette.softBg,
+                            lip = palette.softBorder,
+                            textColor = palette.softText,
+                            onClick = { onUseSource(favoriteIps, "علاقه‌مندی‌ها", false) },
+                            modifier = Modifier.weight(1f),
+                            height = 44.dp, radius = 12.dp, fontSize = 12f,
+                            shadowDepth = 3.dp, pressDepth = 2.dp,
+                            enabled = favoriteIps.isNotEmpty()
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TactileButton(
+                            text = "خروجی لیست فعلی",
+                            background = palette.softBg,
+                            lip = palette.softBorder,
+                            textColor = palette.softText,
+                            onClick = onExportCurrentList,
+                            modifier = Modifier.weight(1f),
+                            height = 44.dp, radius = 12.dp, fontSize = 12f,
+                            shadowDepth = 3.dp, pressDepth = 2.dp
+                        )
+                        TactileButton(
+                            text = "اشتراک لیست فعلی",
+                            background = palette.softBg,
+                            lip = palette.softBorder,
+                            textColor = palette.softText,
+                            onClick = onShareCurrentList,
+                            modifier = Modifier.weight(1f),
+                            height = 44.dp, radius = 12.dp, fontSize = 12f,
+                            shadowDepth = 3.dp, pressDepth = 2.dp
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(5.dp))
+                    Text(
+                        "خروجی و اشتراک هم آفلاین کار می‌کند؛ فایل را می‌توانی با بلوتوث یا هر راهی به گوشی دیگری برسانی و آنجا از «وارد کردن از فایل» بیاوری.",
+                        fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(9.dp))
+
         TriggerSection(title = "وارد کردن لیست ریزالور") {
         PanelCard(modifier = Modifier.fillMaxWidth()) {
                     var importText by remember { mutableStateOf("") }
@@ -4183,7 +4376,8 @@ private fun SettingsScreen(
             listOf(
                 "ظاهر برنامه را خودکار، روشن یا تیره کن؛ «فونت و دکمه بزرگ» خواندن و زدن را راحت‌تر می‌کند.",
                 "دامنه تونل اختیاری است و بیشتر کاربرها ندارند؛ خالی بماند اسکن عمومی کار می‌کند. اگر کانفیگت دامنه داده همان را بچسبان تا تست وابسته به دامنه‌ات شود، نه دامنه‌هایی مثل google.com.",
-                "لیست ریزالورها را از اینترنت به‌روز کن یا لیست خودت را با چسباندن، رنج آی‌پی، فایل txt/csv/json یا نشانی https وارد کن؛ «پاک کردن لیست من» تو را به لیست پیش‌فرض برمی‌گرداند.",
+                "اگر اینترنت قطع یا ملی است، از «بسته‌های آماده آفلاین» استفاده کن؛ همه رنج‌ها داخل برنامه‌اند و می‌توانی فقط یک بسته را اسکن کنی یا با لیست فعلی ترکیبش کنی. آخرین اسکن و علاقه‌مندی‌ها هم منبع آماده‌اند.",
+                "لیست ریزالورها را وقتی اینترنت هست به‌روز کن یا لیست خودت را با چسباندن، رنج آی‌پی، فایل txt/csv/json یا نشانی https وارد کن؛ خروجی و اشتراک لیست فعلی آفلاین هم کار می‌کند و «پاک کردن لیست من» تو را به همه رنج‌ها برمی‌گرداند.",
                 "از تاریخچه و علاقه‌مندی‌ها پشتیبان بگیر تا با عوض کردن گوشی برشان گردانی؛ «راهنمای شروع» هم آموزش اولین اجرا را دوباره نشان می‌دهد."
             )
         )

@@ -113,6 +113,57 @@ object DnsScanner {
         }
     }
 
+    /** بسته آماده آفلاین؛ از همان لیست داخلی برنامه ساخته می‌شود و اینترنت نمی‌خواهد. */
+    data class ResolverPack(
+        val id: String,
+        val title: String,
+        val detail: String,
+        val ips: List<String>
+    )
+
+    /**
+     * بسته‌های رنج آفلاین از لیست داخلی (۸٬۶۸۲ ریزالور شناخته‌شده):
+     * همه، سبک (یکی از هر رنج /24)، رنج‌های پرتراکم به‌صورت کامل
+     * (هر /24 که دست‌کم ۱۰ ریزالور شناخته‌شده دارد، هر ۲۵۴ نشانی‌اش)
+     * و پرجمعیت‌ترین رنج‌های /16. نام اپراتور روی رنج‌ها نمی‌گذاریم،
+     * چون انتساب مطمئن و آزاد برایشان نداریم؛ فقط خود رنج گفته می‌شود.
+     */
+    fun offlinePacks(context: Context): List<ResolverPack> {
+        val all = loadResolvers(context)
+        if (all.isEmpty()) return emptyList()
+        fun prefix(ip: String, parts: Int) = ip.split('.').take(parts).joinToString(".")
+        val by24 = all.groupBy { prefix(it, 3) }
+        val dense = by24.filterValues { it.size >= 10 }
+        val denseIps = dense.keys.sorted().flatMap { net ->
+            (1..254).map { host -> "$net.$host" }
+        }
+        val packs = mutableListOf(
+            ResolverPack("all", "همه رنج‌ها", "همه ریزالورهای شناخته‌شده داخل برنامه", all),
+            ResolverPack(
+                "light", "بسته سبک",
+                "از هر رنج /24 یک ریزالور؛ اسکن سریع‌تر",
+                by24.values.map { it.first() }
+            ),
+            ResolverPack(
+                "dense", "رنج‌های پرتراکم کامل",
+                "${dense.size} رنج /24 پرجمعیت، هر ۲۵۴ نشانی هر رنج؛ اسکن طولانی‌تر",
+                denseIps
+            )
+        )
+        all.groupBy { prefix(it, 2) }.entries
+            .sortedByDescending { it.value.size }
+            .take(8)
+            .forEach { (net, ips) ->
+                packs.add(
+                    ResolverPack(
+                        "net-$net", "رنج $net.*",
+                        "ریزالورهای شناخته‌شده همین رنج", ips
+                    )
+                )
+            }
+        return packs
+    }
+
     /** نتیجه خواندن لیست واردشده؛ برای پیش‌نمایش و هشدار ساده به کاربر. */
     data class ImportResult(
         val ips: List<String>,
