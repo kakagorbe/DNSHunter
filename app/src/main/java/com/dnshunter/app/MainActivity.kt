@@ -1030,30 +1030,24 @@ private fun ResolverRow(
     }
 }
 
+/**
+ * راهنمای سریع هر بخش؛ متن‌ها مخصوص همان صفحه‌اند تا هر راهنما
+ * فقط درباره بخش خودش توضیح بدهد و تکراری نباشد.
+ */
 @Composable
-private fun TipsCard() {
+private fun TipsCard(tips: List<String>) {
     val palette = LocalPalette.current
     TriggerSection(title = "راهنمای سریع") {
         PanelCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text(
-                            "• قبل از اسکن، VPN را خاموش کن.",
-                            fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.muted
-                        )
-                        Text(
-                            "• برای وای‌فای و دیتای گوشی جدا اسکن بزن؛ سالم هر شبکه فرق می‌کند.",
-                            fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.muted
-                        )
-                        Text(
-                            "• بهترین‌ها را کپی کن و در SlipNet یا WhiteDNS بگذار.",
-                            fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.muted
-                        )
-                        Text(
-                            "• وسط اسکن می‌توانی بروی برنامه دیگر؛ اسکن ادامه دارد و پیشرفت را در اعلان می‌بینی.",
-                            fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.muted
-                        )
-                    }
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                tips.forEach { tip ->
+                    Text(
+                        "• $tip",
+                        fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                    )
                 }
+            }
+        }
     }
 }
 
@@ -2470,7 +2464,15 @@ private fun ScanScreen(
                 )
                 Spacer(modifier = Modifier.height(9.dp))
             }
-            TipsCard()
+            TipsCard(
+                listOf(
+                    "قبل از اسکن، VPN را خاموش کن تا نتیجه شبکه خودت را بگیری.",
+                    "برای وای‌فای و دیتای گوشی جدا اسکن بزن؛ سالم هر شبکه فرق می‌کند.",
+                    "اسکن سریع بخشی از لیست را زودتر بررسی می‌کند؛ اسکن کامل همه لیست را دقیق‌تر و کندتر.",
+                    "وسط اسکن می‌توانی بروی برنامه دیگر؛ اسکن ادامه دارد و درصد و تعداد سالم‌ها را در اعلان می‌بینی.",
+                    "اگر اسکن را متوقف کردی، با «ادامه اسکن از همان‌جا» از همان نقطه ادامه می‌دهد."
+                )
+            )
             Spacer(modifier = Modifier.weight(1f))
         }
     }
@@ -2882,7 +2884,15 @@ private fun ResultsScreen(
                 )
             }
             Spacer(modifier = Modifier.height(9.dp))
-            TipsCard()
+            TipsCard(
+                listOf(
+                    "روی هر ریزالور بزن تا آی‌پی‌اش کپی شود؛ ستاره کنارش آن را علاقه‌مندی می‌کند.",
+                    "روی برچسب «عالی / خوب / متوسط» بزن تا ببینی امتیازش از کجا آمده.",
+                    "دکمه سبز «کپی ۱۰ بهترین» را با همان فیلترهای فعال کپی می‌کند.",
+                    "آیکون لغزنده فیلترهاست (پینگ، کیفیت، علاقه‌مندی و جست‌وجو)؛ آیکون اشتراک گزینه‌هاست (کپی همه، خروجی txt، اشتراک و تست سریع).",
+                    "بهترین‌ها را در SlipNet یا WhiteDNS بگذار و همان‌جا تست نهایی را بگیر."
+                )
+            )
             Spacer(modifier = Modifier.weight(1f))
         } else if (filtered.isEmpty()) {
             PanelCard(modifier = Modifier.fillMaxWidth()) {
@@ -2971,7 +2981,14 @@ private fun HistoryScreen(
                 )
             }
             Spacer(modifier = Modifier.height(9.dp))
-            TipsCard()
+            TipsCard(
+                listOf(
+                    "روی هر اسکن بزن تا نتیجه‌اش را ببینی و از همان‌جا کپی کنی.",
+                    "هر اسکن با شبکه خودش ذخیره می‌شود و با اسکن قبلی همان شبکه مقایسه می‌شود.",
+                    "«اسکن دوباره همین‌ها» فقط سالم‌های همان اسکن ذخیره‌شده را دوباره تست می‌کند.",
+                    "آخرین ۳۰ اسکن نگه داشته می‌شود و با بستن برنامه هم می‌ماند؛ حذف تکی و پاک کردن همه هم همین‌جاست."
+                )
+            )
             Spacer(modifier = Modifier.weight(1f))
         } else {
             // خلاصه بالای تاریخچه
@@ -3449,7 +3466,14 @@ private fun SettingsScreen(
                 }
         }
         Spacer(modifier = Modifier.height(9.dp))
-        TipsCard()
+        TipsCard(
+            listOf(
+                "ظاهر برنامه را خودکار، روشن یا تیره کن؛ «فونت و دکمه بزرگ» خواندن و زدن را راحت‌تر می‌کند.",
+                "دامنه تونل اختیاری است؛ اگر بدهی، در اسکن بعدی مشخص می‌شود کدام ریزالورها به آن می‌رسند، ولی تضمین اتصال نیست.",
+                "لیست ریزالورها را از اینترنت به‌روز کن یا لیست خودت را از فایل txt و چسباندن وارد کن؛ «پاک کردن لیست من» تو را به لیست پیش‌فرض برمی‌گرداند.",
+                "از تاریخچه و علاقه‌مندی‌ها پشتیبان بگیر تا با عوض کردن گوشی برشان گردانی؛ «راهنمای شروع» هم آموزش اولین اجرا را دوباره نشان می‌دهد."
+            )
+        )
         Spacer(modifier = Modifier.weight(1f))
     }
 }
