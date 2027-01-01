@@ -253,6 +253,38 @@ object DnsScanner {
         }
     }
 
+    /**
+     * متن چسبانده‌شده در کادر وارد کردن را تمیز می‌کند تا متن اضافه پیامک
+     * یا گزارش داخل کادر نماند و فارسی/انگلیسی جابه‌جا دیده نشود:
+     * کد پیامکی معتبر DH1 فقط خودش می‌ماند، نشانی https فقط خودش، و در
+     * متن‌های دیگر فقط آی‌پی و رنج‌ها خط‌به‌خط می‌مانند. اگر هنوز چیزی
+     * کامل نشده باشد (مثلاً کاربر وسط تایپ است) متن دست نمی‌خورد.
+     */
+    fun cleanImportText(raw: String): String {
+        if (raw.isBlank()) return raw
+        val normalized = raw.map { ch ->
+            when (ch) {
+                in '۰'..'۹' -> '0' + (ch - '۰')
+                in '٠'..'٩' -> '0' + (ch - '٠')
+                '٫', '۔' -> '.'
+                else -> ch
+            }
+        }.joinToString("")
+        val sms = Regex("""DH1:\d{1,3}:[A-Za-z0-9_-]+""").find(normalized)
+        if (sms != null && decodeSmsList(sms.value).isNotEmpty()) return sms.value
+        val url = Regex("""https://[^\s"'<>]+""").find(normalized)
+        if (url != null && normalized.trim() != url.value) return url.value.trimEnd('.', ',', ';', ')', ']')
+        val ip = """(?:\d{1,3}\.){3}\d{1,3}"""
+        val token = Regex(
+            """(?<![\d.])$ip\s*/\s*\d{1,2}(?![\d.])|(?<![\d.])$ip\s*-\s*$ip(?![\d.])|(?<![\d.])$ip\s*-\s*\d{1,3}(?!\d|\.)|(?<![\d.])$ip\s*:\s*\d{1,5}(?!\d)|(?<![\d.])$ip(?![\d.])"""
+        )
+        val tokens = token.findAll(normalized).map { it.value.replace(Regex("""\s+"""), "") }.toList()
+        if (tokens.isEmpty()) return raw
+        val withoutTokens = token.replace(normalized, " ")
+        val hasExtraWords = withoutTokens.any { it.isLetter() }
+        return if (hasExtraWords) tokens.joinToString("\n") else raw
+    }
+
     private fun crc16(bytes: ByteArray, length: Int): Int {
         var crc = 0xFFFF
         for (index in 0 until length) {

@@ -5546,7 +5546,7 @@ private fun SettingsScreen(
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                             OutlinedTextField(
                                 value = importText,
-                                onValueChange = { importText = it },
+                                onValueChange = { importText = DnsScanner.cleanImportText(it) },
                                 placeholder = { Text("1.1.1.1\n185.51.200.0/24\nDH1:...") },
                                 modifier = Modifier.fillMaxWidth().height(84.dp),
                                 shape = RoundedCornerShape(12.dp),
@@ -5562,21 +5562,22 @@ private fun SettingsScreen(
                             )
                         }
                         if (importText.isNotBlank()) {
-                            var preview by remember { mutableStateOf<DnsScanner.ImportResult?>(null) }
+                            var preview by remember { mutableStateOf<Pair<String, DnsScanner.ImportResult>?>(null) }
                             LaunchedEffect(importText) {
-                                if (importText.trim().startsWith("https://")) preview = null
-                                else {
+                                if (!importText.trim().startsWith("https://")) {
                                     delay(300)
-                                    preview = withContext(Dispatchers.IO) { DnsScanner.parseImport(importText) }
+                                    preview = importText to withContext(Dispatchers.IO) { DnsScanner.parseImport(importText) }
                                 }
                             }
                             Spacer(modifier = Modifier.height(5.dp))
-                            val currentPreview = preview
+                            val currentPreview = preview?.takeIf { it.first == importText }?.second
                             Text(
                                 when {
-                                    currentPreview == null -> "نشانی اینترنتی است؛ با زدن وارد کردن خوانده می‌شود."
+                                    importText.trim().startsWith("https://") -> "نشانی اینترنتی است؛ با زدن وارد کردن خوانده می‌شود."
+                                    currentPreview == null -> "در حال بررسی…"
                                     currentPreview.ips.isEmpty() -> "هنوز آی‌پی درستی پیدا نشده."
                                     else -> buildString {
+                                        if (importText.trim().startsWith("DH1:")) append("کد پیامکی شناخته شد؛ ")
                                         append("${fa(currentPreview.ips.size)} ریزالور آماده وارد شدن است")
                                         if (currentPreview.rangeCount > 0) append("؛ ${fa(currentPreview.rangeCount)} رنج باز می‌شود")
                                         if (currentPreview.skippedPrivate > 0) append("؛ ${fa(currentPreview.skippedPrivate)} خصوصی رد می‌شود")
