@@ -15,6 +15,8 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Bundle
+import android.telephony.SubscriptionManager
+import android.telephony.TelephonyManager
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
@@ -783,6 +785,60 @@ private fun faDate(timestamp: Long): String {
     return "$label ساعت ${fa(time)}"
 }
 
+/**
+ * نام فارسی اپراتور سیم‌کارتِ دیتا، بدون هیچ مجوز حساسی.
+ * در گوشی دوسیم‌کارته، سیم‌کارت پیش‌فرض دیتا ملاک است؛ اگر معلوم نشد null.
+ */
+private fun detectOperator(context: Context): String? {
+    return try {
+        val base = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+            ?: return null
+        val dataSubId = SubscriptionManager.getDefaultDataSubscriptionId()
+        val telephony = if (dataSubId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+            base.createForSubscriptionId(dataSubId)
+        } else {
+            base
+        }
+        val code = listOf(telephony.simOperator, telephony.networkOperator)
+            .firstOrNull { !it.isNullOrBlank() }?.trim().orEmpty()
+        val byCode = when (code) {
+            "43211" -> "همراه اول"
+            "43235" -> "ایرانسل"
+            "43220", "43221" -> "رایتل"
+            "43208", "43250" -> "شاتل موبایل"
+            "43210" -> "سامانتل"
+            "43232" -> "تالیا"
+            "43214" -> "تله‌کیش"
+            "43240" -> "مبین‌نت"
+            "43212" -> "های‌وب"
+            "43202" -> "آذرتِل"
+            "43206" -> "آرین‌تل"
+            else -> null
+        }
+        if (byCode != null) return byCode
+        val rawName = listOf(telephony.simOperatorName, telephony.networkOperatorName)
+            .firstOrNull { !it.isNullOrBlank() }?.trim().orEmpty()
+        val lower = rawName.lowercase(Locale.US)
+        when {
+            rawName.isBlank() -> null
+            "irancell" in lower || "ایرانسل" in rawName -> "ایرانسل"
+            "rightel" in lower || "رایتل" in rawName -> "رایتل"
+            "hamrah" in lower || "mci" in lower || "همراه اول" in rawName -> "همراه اول"
+            "shatel" in lower || "شاتل" in rawName -> "شاتل موبایل"
+            "samantel" in lower || "سامانتل" in rawName -> "سامانتل"
+            "taliya" in lower || "تالیا" in rawName -> "تالیا"
+            "mobin" in lower || "مبین" in rawName -> "مبین‌نت"
+            "hiweb" in lower || "avacell" in lower || "های‌وب" in rawName -> "های‌وب"
+            "kish" in lower || "کیش" in rawName -> "تله‌کیش"
+            rawName.all { it.isDigit() } -> null
+            rawName.length <= 18 -> rawName
+            else -> null
+        }
+    } catch (e: Exception) {
+        null
+    }
+}
+
 private fun detectNetwork(context: Context): String {
     return try {
         val manager =
@@ -792,7 +848,8 @@ private fun detectNetwork(context: Context): String {
         when {
             caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "VPN روشن است"
             caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "وای‌فای"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "دیتای گوشی"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ->
+                detectOperator(context)?.let { "دیتای گوشی • $it" } ?: "دیتای گوشی"
             caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "شبکه سیمی"
             else -> "شبکه فعلی"
         }
@@ -2712,7 +2769,34 @@ private fun ScanScreen(
             ) {
                 Column {
                     Text("شبکه فعلی", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = palette.muted)
-                    Text(networkLabel, fontSize = 15.sp, fontWeight = FontWeight.Black, color = palette.ink)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(
+                            networkLabel.substringBefore(" • "),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Black,
+                            color = palette.ink,
+                            maxLines = 1
+                        )
+                        val operator = networkLabel.substringAfter(" • ", "")
+                        if (operator.isNotBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .background(palette.softBg, RoundedCornerShape(50))
+                                    .padding(horizontal = 6.dp, vertical = 1.dp)
+                            ) {
+                                Text(
+                                    operator,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.softText,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
                 }
             }
             PanelCard(
