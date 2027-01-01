@@ -21,6 +21,7 @@ import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -451,6 +452,8 @@ private object Store {
     fun savePausedScan(context: Context, text: String) { try { atomicWrite(pausedScanFile(context), text) } catch (_: Exception) {} }
     fun loadPausedScan(context: Context): String? = try { pausedScanFile(context).takeIf { it.exists() && it.length() in 1..20_000_000 }?.readText() } catch (_: Exception) { null }
     fun clearPausedScan(context: Context) { try { pausedScanFile(context).delete() } catch (_: Exception) {} }
+    fun savePendingExport(context: Context, name: String, text: String) { try { atomicWrite(java.io.File(context.filesDir, name), text) } catch (_: Exception) {} }
+    fun loadPendingExport(context: Context, name: String): String = try { java.io.File(context.filesDir, name).takeIf { it.exists() }?.readText().orEmpty() } catch (_: Exception) { "" }
 
     fun loadGuideSeen(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -674,15 +677,15 @@ private object Store {
         return array.toString()
     }
 
-    data class PausedScan(val checked: Set<String>, val live: List<ResolverResult>, val onlyIps: List<String>?, val network: String)
-    fun encodePaused(checked: Set<String>, live: List<ResolverResult>, onlyIps: List<String>?, network: String): String {
+    data class PausedScan(val checked: Set<String>, val live: List<ResolverResult>, val onlyIps: List<String>?, val network: String, val domain: String = "", val quick: Boolean = false)
+    fun encodePaused(checked: Set<String>, live: List<ResolverResult>, onlyIps: List<String>?, network: String, domain: String = "", quick: Boolean = false): String {
         val root = JSONObject()
         root.put("checked", JSONArray(checked.take(DnsScanner.MAX_IMPORTED)))
         val liveArray = JSONArray(); live.take(MAX_RESULTS_PER_RECORD).forEach { liveArray.put(resultToJson(it).put("pending", it.pending)) }
         root.put("live", liveArray)
         root.put("onlyIps", JSONArray(onlyIps.orEmpty().take(DnsScanner.MAX_IMPORTED)))
         root.put("hasOnly", onlyIps != null)
-        root.put("network", network.take(80))
+        root.put("network", network.take(80)); root.put("domain", domain.take(253)); root.put("quick", quick)
         return root.toString()
     }
     fun decodePaused(text: String): PausedScan? = try {
@@ -695,7 +698,7 @@ private object Store {
         }.distinctBy { it.ip }
         val onlyArray = root.optJSONArray("onlyIps") ?: JSONArray()
         val only = if (root.optBoolean("hasOnly")) (0 until minOf(onlyArray.length(), DnsScanner.MAX_IMPORTED)).mapNotNull { onlyArray.optString(it).takeIf { ip -> DnsScanner.isValidIpv4(ip) } }.distinct() else null
-        if (checked.isEmpty() && live.isEmpty()) null else PausedScan(checked, live, only, root.optString("network"))
+        if (checked.isEmpty() && live.isEmpty()) null else PausedScan(checked, live, only, root.optString("network"), root.optString("domain"), root.optBoolean("quick"))
     } catch (_: Exception) { null }
 
     fun loadHistory(context: Context): List<ScanRecord> {
@@ -721,7 +724,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (intent?.getBooleanExtra("open_results", false) == true) {
+        if (savedInstanceState == null && intent?.getBooleanExtra("open_results", false) == true) {
             openResultsRequest++
         }
         setContent {
@@ -837,7 +840,7 @@ private fun faPercent(value: Number): String = "\u2067٪${fa(value)}\u2069"
 private fun fa(value: String): String {
     val persian = "۰۱۲۳۴۵۶۷۸۹"
     return value.map { ch ->
-        if (ch.isDigit()) persian[ch - '0'] else ch
+        when (ch) { in '0'..'9' -> persian[ch - '0']; in '٠'..'٩' -> persian[ch - '٠']; else -> ch }
     }.joinToString("")
 }
 
@@ -957,6 +960,19 @@ private fun detectOperator(context: Context): String? {
     }
 }
 
+private fun detectNetworkKey(context: Context): String {
+    return try {
+        val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val network = manager.activeNetwork ?: return "none"
+        val caps = manager.getNetworkCapabilities(network)
+        val transports = listOf(
+            NetworkCapabilities.TRANSPORT_VPN, NetworkCapabilities.TRANSPORT_WIFI,
+            NetworkCapabilities.TRANSPORT_CELLULAR, NetworkCapabilities.TRANSPORT_ETHERNET
+        ).filter { caps?.hasTransport(it) == true }.joinToString(",")
+        "${network.networkHandle}:$transports"
+    } catch (_: Exception) { detectNetwork(context) }
+}
+
 private fun detectNetwork(context: Context): String {
     return try {
         val manager =
@@ -1061,7 +1077,9 @@ private fun TactileButton(
                     color = textColor,
                     fontSize = fontSize.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    textAlign = TextAlign.Center
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                 )
             }
         }
@@ -1417,7 +1435,7 @@ private fun ResolverRow(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (onToggleFavorite != null) {
+            if (onToggleFavorite != null && !result.pending) {
                 Box(
                     modifier = Modifier
                         .size(48.dp)
@@ -1685,7 +1703,9 @@ private fun DnsHunterApp(
                 liveResults = paused.live
                 results = paused.live.filter { !it.pending }
                 resumeOnlyIps = paused.onlyIps
-                canResume = true
+                if (paused.domain.isNotBlank()) tunnelDomain = paused.domain
+                quickMode = paused.quick
+                canResume = paused.network.isBlank() || paused.network.substringBefore(" •") == detectNetwork(context).substringBefore(" •")
             }
         }
     }
@@ -1707,7 +1727,7 @@ private fun DnsHunterApp(
         // «همه رنج‌ها» بدون ترکیب یعنی همان لیست پیش‌فرض؛ چیزی ذخیره نمی‌شود.
         customResolvers = if (!merge && label == "همه رنج‌ها") emptyList() else next
         Store.saveCustomResolvers(context, customResolvers)
-        sourceLabel = if (merge) "$sourceLabel + $label" else label
+        sourceLabel = if (merge) (sourceLabel.split(" + ") + label).distinct().takeLast(3).joinToString(" + ").take(80) else label
         Store.saveSourceLabel(context, sourceLabel)
         Toast.makeText(
             context,
@@ -1716,7 +1736,7 @@ private fun DnsHunterApp(
             Toast.LENGTH_LONG
         ).show()
     }
-    var pendingExport by remember { mutableStateOf("") }
+    var pendingExport by remember { mutableStateOf(Store.loadPendingExport(context, "pending_export.txt")) }
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/plain")
     ) { uri ->
@@ -1785,7 +1805,7 @@ private fun DnsHunterApp(
             }
         }
     }
-    var pendingBackup by remember { mutableStateOf("") }
+    var pendingBackup by remember { mutableStateOf(Store.loadPendingExport(context, "pending_backup.json")) }
     val backupExportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
@@ -1892,6 +1912,7 @@ private fun DnsHunterApp(
                 viewingRecord = history.firstOrNull()
             }
             tab = 1
+            MainActivity.openResultsRequest = 0
         }
     }
 
@@ -1917,7 +1938,7 @@ private fun DnsHunterApp(
         val liveSnapshot = synchronized(liveLock) { liveBuffer.values.toList() }
         if (checkedSnapshot.isEmpty() && liveSnapshot.isEmpty()) return
         scanScope.launch(Dispatchers.IO) {
-            Store.savePausedScan(context.applicationContext, Store.encodePaused(checkedSnapshot, liveSnapshot, resumeOnlyIps, network))
+            Store.savePausedScan(context.applicationContext, Store.encodePaused(checkedSnapshot, liveSnapshot, resumeOnlyIps, network, tunnelDomain, quickMode))
         }
     }
 
@@ -1987,6 +2008,7 @@ private fun DnsHunterApp(
         ScanService.onFinishRequested = { finishScan() }
         ScanService.start(context, "در حال آماده‌سازی…")
         val scanNetwork = networkLabel
+        val scanNetworkKey = detectNetworkKey(context)
         val myGeneration = ++generation
         // پایان از حالت توقف: بقیه مرحله ۱ رد می‌شود و فقط پیدا‌شده‌ها نهایی می‌شوند.
         finishAtStage.set(if (finishImmediately) 1 else 0)
@@ -2024,7 +2046,7 @@ private fun DnsHunterApp(
                 if (liveDirty && myGeneration == generation) publishLive()
                 // تغییر شبکه وسط اسکن: اسکن می‌ایستد و ساده گفته می‌شود چه شد.
                 val nowNetwork = detectNetwork(context)
-                if (myGeneration == generation && nowNetwork.substringBefore(" •") != scanNetwork.substringBefore(" •")) {
+                if (myGeneration == generation && detectNetworkKey(context) != scanNetworkKey) {
                     stopScan()
                     canResume = false
                     Store.clearPausedScan(context.applicationContext)
@@ -2294,7 +2316,7 @@ private fun DnsHunterApp(
                         copyText(ips.joinToString("\n"), message)
                     },
                     onExportTxt = { ips ->
-                        pendingExport = ips.joinToString("\n")
+                        pendingExport = ips.joinToString("\n"); Store.savePendingExport(context, "pending_export.txt", pendingExport)
                         exportLauncher.launch("dnshunter-resolvers.txt")
                     },
                     favorites = favorites,
@@ -2360,7 +2382,7 @@ private fun DnsHunterApp(
                         if (pasted.isNotEmpty()) {
                             tunnelDomain = DnsScanner.cleanDomain(pasted)
                             Store.saveDomain(context, tunnelDomain)
-                            Toast.makeText(context, "دامنه چسبانده شد", Toast.LENGTH_SHORT)
+                            Toast.makeText(context, if (DnsScanner.isValidDomain(tunnelDomain) && !DnsScanner.isPublicDomain(tunnelDomain)) "دامنه چسبانده شد" else "چسبانده شد، ولی این دامنه برای تست تونل درست نیست", Toast.LENGTH_LONG)
                                 .show()
                         } else {
                             Toast.makeText(context, "چیزی برای چسباندن نیست", Toast.LENGTH_SHORT)
@@ -2456,7 +2478,7 @@ private fun DnsHunterApp(
                     soundEnabled = soundEnabled,
                     onSoundChange = onSoundChange,
                     onBackupExport = {
-                        pendingBackup = Store.exportBackup(context)
+                        pendingBackup = Store.exportBackup(context); Store.savePendingExport(context, "pending_backup.json", pendingBackup)
                         backupExportLauncher.launch("dnshunter-backup.json")
                     },
                     onBackupImport = {
@@ -2471,6 +2493,7 @@ private fun DnsHunterApp(
                         pendingExport = customResolvers
                             .ifEmpty { DnsScanner.loadResolvers(context) }
                             .joinToString("\n")
+                        Store.savePendingExport(context, "pending_export.txt", pendingExport)
                         exportLauncher.launch("dnshunter-resolvers.txt")
                     },
                     onShareCurrentList = {
@@ -2524,6 +2547,14 @@ private fun DnsHunterApp(
         }
     }
 
+    BackHandler(enabled = qualityInfo != null || infoMessage != null || (showGuide && !showSplash) || tab != 0) {
+        when {
+            qualityInfo != null -> qualityInfo = null
+            infoMessage != null -> infoMessage = null
+            showGuide && !showSplash -> { showGuide = false; Store.saveGuideSeen(context) }
+            else -> tab = 0
+        }
+    }
     if (showSplash) {
         SplashScreen()
     }
@@ -3379,9 +3410,9 @@ private fun ResultsScreen(
     val baseResults = if (favoritesOnly) favorites else results
     val filtered = baseResults
         .filter { !domainOnly || it.domainOk }
-        .filter { pingLimit == 0 || it.pingMs < pingLimit }
+        .filter { pingLimit == 0 || it.pingMs <= pingLimit }
         .filter { qualityFilter == "همه" || it.quality == qualityFilter }
-        .filter { search.isBlank() || it.ip.contains(search.trim()) }
+        .filter { search.isBlank() || it.ip.contains(search.trim().map { ch -> when (ch) { in '۰'..'۹' -> '0' + (ch - '۰'); in '٠'..'٩' -> '0' + (ch - '٠'); else -> ch } }.joinToString("")) }
         .sortedWith(
             if (sortByPing) {
                 compareBy<ResolverResult> { it.pingMs }.thenByDescending { it.score }
@@ -4340,6 +4371,10 @@ private fun SettingsScreen(
                     shadowDepth = 3.dp,
                     pressDepth = 2.dp
                 )
+                if (tunnelDomain.isNotBlank() && !DnsScanner.isValidDomain(tunnelDomain)) {
+                    Spacer(modifier = Modifier.height(7.dp))
+                    Text("این دامنه درست نیست و در اسکن حساب نمی‌شود؛ دامنه کانفیگ را مثل t.example.com بچسبان یا خالی‌اش کن.", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.dangerText)
+                }
                 if (DnsScanner.isPublicDomain(tunnelDomain)) {
                     Spacer(modifier = Modifier.height(7.dp))
                     Text(
@@ -4380,7 +4415,7 @@ private fun SettingsScreen(
                         color = palette.ink
                     )
                     Text(
-                        "به‌روز ✓ (${fa(resolverCount)})",
+                        if (listUpdatedAt > 0) "به‌روز ✓ (${fa(resolverCount)})" else "داخلی (${fa(resolverCount)})",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Black,
                         color = palette.successText
