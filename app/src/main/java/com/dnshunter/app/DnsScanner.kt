@@ -580,7 +580,7 @@ object DnsScanner {
             isValidDomain(cleanDomain) && !isPublicDomain(cleanDomain)
         if (hasDomain) {
             val domain = cleanDomain!!
-            val probe = domainProbe(ip, domain, nonce, activeSockets, cancelled)
+            val probe = domainProbe(ip, domain, nonce, activeSockets, cancelled, finishAtStage)
             if (shouldStop()) return null
             domainOk = probe.confirmed
             domainProbesPassed = probe.passed
@@ -658,8 +658,10 @@ object DnsScanner {
         domain: String,
         nonce: String,
         activeSockets: MutableSet<DatagramSocket>,
-        cancelled: AtomicBoolean
+        cancelled: AtomicBoolean,
+        finishAtStage: AtomicInteger = AtomicInteger(0)
     ): DomainProbe {
+        fun shouldStop() = cancelled.get() || finishAtStage.get() == 2
         val pings = mutableListOf<Long>()
         var passed = 0
         val total = 6

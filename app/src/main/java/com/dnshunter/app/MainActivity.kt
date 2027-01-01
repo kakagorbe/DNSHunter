@@ -113,6 +113,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.painterResource
@@ -1679,6 +1680,8 @@ private fun DnsHunterApp(
     var canResume by ScanRuntime.canResume
     val checkedIps = ScanRuntime.checkedIps
     val checkedLock = ScanRuntime.checkedLock
+    val liveBuffer = ScanRuntime.liveBuffer
+    val liveLock = ScanRuntime.liveLock
     var resumeOnlyIps by remember { mutableStateOf(ScanRuntime.resumeOnlyIps) }
     var networkLabel by remember { mutableStateOf(detectNetwork(context)) }
     var scanJob by remember { mutableStateOf(ScanRuntime.job) }
@@ -1852,8 +1855,6 @@ private fun DnsHunterApp(
     }
 
     // بافر زنده وسط اسکن؛ هر ۳۰۰ میلی‌ثانیه یکجا روی صفحه می‌نشیند تا رابط گیر نکند.
-    val liveBuffer = ScanRuntime.liveBuffer
-    val liveLock = ScanRuntime.liveLock
     var liveDirty by remember { mutableStateOf(false) }
 
     fun publishLive() {
