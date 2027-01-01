@@ -61,7 +61,7 @@ class ScanService : Service() {
             return START_NOT_STICKY
         }
         val percent = intent?.getIntExtra(EXTRA_PERCENT, 0) ?: 0
-        val text = intent?.getStringExtra(EXTRA_TEXT) ?: "در حال بررسی ریزالورها…"
+        val text = intent?.getStringExtra(EXTRA_TEXT) ?: "در حال آماده‌سازی…"
         val notification = buildNotification(this, percent, text)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -172,10 +172,10 @@ class ScanService : Service() {
                     context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 manager.createNotificationChannel(
                     NotificationChannel(
-                        CHANNEL_ID, "اسکن در حال انجام",
+                        CHANNEL_ID, "پیشرفت اسکن",
                         NotificationManager.IMPORTANCE_LOW
                     ).apply {
-                        description = "پیشرفت اسکن وقتی برنامه در پس‌زمینه است"
+                        description = "وضعیت اسکن در پس‌زمینه"
                         setShowBadge(false)
                     }
                 )
@@ -203,17 +203,24 @@ class ScanService : Service() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             val safePercent = percent.coerceIn(0, 100)
+            // Compact, formal standard notification: one title, one tidy
+            // progress line, progress bar and a single stop action. No
+            // RemoteViews, so it stays correct on every Android version;
+            // the card background itself is chosen by the system.
             return Notification.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle("اسکن در حال انجام است")
+                .setSmallIcon(R.drawable.ic_notification)
+                .setColor(ContextCompat.getColor(context, R.color.notification_navy))
+                .setContentTitle("اسکن ریزالورها")
                 .setContentText(text)
                 .setContentIntent(openPending)
+                .setCategory(Notification.CATEGORY_PROGRESS)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false)
                 .setProgress(100, safePercent, safePercent == 0)
                 .addAction(
-                    Notification.Action.Builder(null, "توقف اسکن", stopPending).build()
+                    Notification.Action.Builder(null, "توقف", stopPending).build()
                 )
                 .build()
         }

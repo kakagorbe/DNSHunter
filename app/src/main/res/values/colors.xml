@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#050B18</color>
+    <!-- Deep navy accent for scan notifications; Android tints the
+         small icon and app label with it, the card itself stays system. -->
+    <color name="notification_navy">#14264C</color>
 </resources>

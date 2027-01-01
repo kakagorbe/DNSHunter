@@ -888,8 +888,11 @@ private fun notifyScanFinished(context: Context, results: List<ResolverResult>) 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(
                 NotificationChannel(
-                    "scan_done", "پایان اسکن", NotificationManager.IMPORTANCE_DEFAULT
-                )
+                    "scan_done", "نتیجه اسکن", NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    description = "نتیجه نهایی اسکن"
+                    setShowBadge(false)
+                }
             )
         }
         val intent = Intent(context, MainActivity::class.java).apply {
@@ -902,16 +905,23 @@ private fun notifyScanFinished(context: Context, results: List<ResolverResult>) 
         )
         val best = results.firstOrNull()
         val text = if (best == null) {
-            "ریزالور سالمی پیدا نشد؛ شبکه یا VPN را بررسی کن و دوباره اسکن بزن."
+            "ریزالور سالمی یافت نشد."
         } else {
-            "${fa(results.size)} ریزالور سالم پیدا شد • بهترین: ${best.ip} " +
-                "(پینگ ${fa(best.pingMs)} میلی‌ثانیه، امتیاز ${fa(best.score)})"
+            "${fa(results.size)} ریزالور سالم • بهترین: ${best.ip} " +
+                "(${fa(best.pingMs)} میلی‌ثانیه)"
         }
         val notification = android.app.Notification.Builder(context, "scan_done")
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("اسکن تمام شد ✅")
+            .setSmallIcon(R.drawable.ic_notification)
+            .setColor(
+                androidx.core.content.ContextCompat.getColor(
+                    context, R.color.notification_navy
+                )
+            )
+            .setContentTitle("اسکن به پایان رسید")
             .setContentText(text)
-            .setStyle(android.app.Notification.BigTextStyle().bigText(text))
+            .setCategory(android.app.Notification.CATEGORY_STATUS)
+            .setVisibility(android.app.Notification.VISIBILITY_PUBLIC)
+            .setShowWhen(false)
             .setContentIntent(pending)
             .setAutoCancel(true)
             .build()
@@ -1137,7 +1147,7 @@ private fun DnsHunterApp(
         ensureNotificationPermission()
         // اسکن در پس‌زمینه هم زنده بماند؛ دکمه توقف اعلان همین stopScan را می‌زند.
         ScanService.onStopRequested = { stopScan() }
-        ScanService.start(context, "در حال بررسی ریزالورها…")
+        ScanService.start(context, "در حال آماده‌سازی…")
         val scanNetwork = networkLabel
         val myGeneration = ++generation
         scanning = true
@@ -1199,8 +1209,7 @@ private fun DnsHunterApp(
                                 lastNotifiedPercent = percent
                                 ScanService.updateProgress(
                                     context.applicationContext, percent,
-                                    "مرحله ${fa(stage)} از ${fa(2)} • ${fa(percent)}٪ • " +
-                                        "${fa(healthy)} ریزالور سالم تا حالا"
+                                    "${fa(percent)}٪ • ${fa(healthy)} ریزالور سالم"
                                 )
                             }
                         }
@@ -1268,7 +1277,7 @@ private fun DnsHunterApp(
         ensureNotificationPermission()
         retesting = true
         ScanService.onStopRequested = { retestJob?.cancel() }
-        ScanService.start(context, "در حال تست دوباره بهترین‌ها…")
+        ScanService.start(context, "تست دوباره بهترین‌ها…")
         retestJob = scanScope.launch {
             try {
                 val outcome = DnsScanner.scan(
@@ -1278,7 +1287,7 @@ private fun DnsHunterApp(
                             if (totalCount > 0) doneCount * 100 / totalCount else 0
                         ScanService.updateProgress(
                             context.applicationContext, percent,
-                            "تست دوباره • ${fa(percent)}٪ • ${fa(healthy)} سالم تا حالا"
+                            "${fa(percent)}٪ • ${fa(healthy)} ریزالور سالم"
                         )
                     },
                     onFound = { },
