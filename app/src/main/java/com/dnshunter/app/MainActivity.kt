@@ -138,6 +138,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import kotlin.math.PI
 import kotlin.math.sin
 import java.text.SimpleDateFormat
@@ -1812,6 +1813,163 @@ private fun TipsCard(
 }
 
 /**
+ * دکمه ریز راهنما کنار اسم بخش؛ وقتی صفحه مقدار دارد راهنمای
+ * پایین صفحه پنهان می‌شود و همین آیکن طلایی جایش را می‌گیرد.
+ * زدن رویش راهنما را در پاپ‌آپ جمع‌وجور وسط صفحه باز می‌کند.
+ */
+@Composable
+private fun GuideIconButton(sectionTitle: String, tips: List<String>) {
+    val palette = LocalPalette.current
+    val haptic = rememberButtonHaptic(KeySound.CHIP)
+    var show by remember { mutableStateOf(false) }
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .semantics {
+                role = Role.Button
+                contentDescription = "راهنمای سریع $sectionTitle"
+            }
+            .clickable { haptic(false); show = true },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .shadow(3.dp, CircleShape)
+                .clip(CircleShape)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color(0xFF2B2A6B), Color(0xFF141233))
+                    )
+                )
+                .border(1.5.dp, Gold, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("؟", fontSize = 17.sp, fontWeight = FontWeight.Black, color = Gold)
+        }
+    }
+    if (show) {
+        Dialog(onDismissRequest = { show = false }) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 330.dp)
+                    .shadow(14.dp, RoundedCornerShape(22.dp))
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(palette.card, palette.softBg)
+                        )
+                    )
+                    .border(1.5.dp, Gold.copy(alpha = 0.85f), RoundedCornerShape(22.dp))
+                    .padding(horizontal = 15.dp, vertical = 13.dp)
+            ) {
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color(0xFF2B2A6B), Color(0xFF141233))
+                                    )
+                                )
+                                .border(1.5.dp, Gold, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "؟", fontSize = 18.sp,
+                                fontWeight = FontWeight.Black, color = Gold
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(9.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "راهنمای سریع",
+                                fontSize = 15.sp, fontWeight = FontWeight.Black,
+                                color = palette.ink
+                            )
+                            Text(
+                                sectionTitle,
+                                fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                                color = palette.muted
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(palette.softBg)
+                                .border(1.dp, palette.softBorder, CircleShape)
+                                .semantics {
+                                    role = Role.Button
+                                    contentDescription = "بستن راهنما"
+                                }
+                                .clickable { haptic(false); show = false },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "×", fontSize = 18.sp,
+                                fontWeight = FontWeight.Black, color = palette.softText
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(Gold, PrimaryBg, SuccessBg)
+                                )
+                            )
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 330.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        tips.forEach { tip ->
+                            Row {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(top = 7.dp)
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(Gold)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    tip,
+                                    fontSize = 12.sp, lineHeight = 19.sp,
+                                    fontWeight = FontWeight.Bold, color = palette.muted,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    TactileButton(
+                        text = "بستن",
+                        background = SuccessBg,
+                        lip = SuccessLip,
+                        onClick = { show = false },
+                        modifier = Modifier.fillMaxWidth(),
+                        height = 42.dp, radius = 13.dp, fontSize = 13f,
+                        shadowDepth = 3.dp, pressDepth = 2.dp
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
  * اعلان پایان اسکن؛ فقط وقتی کاربر بیرون برنامه است می‌آید، چون
  * داخل برنامه نتیجه را همان‌جا می‌بیند. زدن روی آن نتیجه را باز می‌کند.
  */
@@ -3210,11 +3368,25 @@ private fun ScanScreen(
     )
     val scope = rememberCoroutineScope()
     val compactHeight = LocalCompactHeight.current
+    val scanTips = listOf(
+        "قبل از اسکن، VPN را خاموش کن تا نتیجه شبکه خودت را بگیری.",
+        "برای وای‌فای و دیتای گوشی جدا اسکن بزن؛ سالم هر شبکه فرق می‌کند.",
+        "اسکن سریع بخشی از لیست را زودتر بررسی می‌کند؛ اسکن کامل همه لیست را دقیق‌تر و کندتر.",
+        "وسط اسکن می‌توانی بروی برنامه دیگر؛ اسکن ادامه دارد. اعلان پیشرفت فقط بیرون برنامه می‌آید و وقتی برگردی پنهان می‌شود.",
+        "اگر اسکن را متوقف کردی، با «ادامه اسکن از همان‌جا» از همان نقطه ادامه می‌دهد.",
+        "اگر همین پیدا‌شده‌ها کافی است، «پایان و دیدن نتیجه‌ها» بقیه را رد می‌کند و فقط همان‌ها را به نتیجه می‌برد.",
+        "اگر کانفیگت دامنه تونل دارد، قبل از اسکن از تنظیمات واردش کن؛ آن‌وقت هر ریزالور با پرسش‌های رمزگذاری‌شده زیر دامنه خودت تست می‌شود و فقط جواب واقعی از دامنه‌ات نشان تأیید می‌گیرد. بدون دامنه، اسکن عمومی است."
+    )
     Column(
         modifier = Modifier
             .fillMaxSize()
             .then(if (compactHeight) Modifier.verticalScroll(rememberScrollState()) else Modifier)
     ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("اسکن", fontSize = 15.sp, fontWeight = FontWeight.Black, color = palette.ink)
+            Spacer(modifier = Modifier.width(2.dp))
+            GuideIconButton("اسکن", scanTips)
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PanelCard(
                 modifier = Modifier.weight(1f),
@@ -3610,17 +3782,6 @@ private fun ScanScreen(
                 )
                 Spacer(modifier = Modifier.height(9.dp))
             }
-            TipsCard(
-                listOf(
-                    "قبل از اسکن، VPN را خاموش کن تا نتیجه شبکه خودت را بگیری.",
-                    "برای وای‌فای و دیتای گوشی جدا اسکن بزن؛ سالم هر شبکه فرق می‌کند.",
-                    "اسکن سریع بخشی از لیست را زودتر بررسی می‌کند؛ اسکن کامل همه لیست را دقیق‌تر و کندتر.",
-                    "وسط اسکن می‌توانی بروی برنامه دیگر؛ اسکن ادامه دارد. اعلان پیشرفت فقط بیرون برنامه می‌آید و وقتی برگردی پنهان می‌شود.",
-                    "اگر اسکن را متوقف کردی، با «ادامه اسکن از همان‌جا» از همان نقطه ادامه می‌دهد.",
-                    "اگر همین پیدا‌شده‌ها کافی است، «پایان و دیدن نتیجه‌ها» بقیه را رد می‌کند و فقط همان‌ها را به نتیجه می‌برد.",
-                    "اگر کانفیگت دامنه تونل دارد، قبل از اسکن از تنظیمات واردش کن؛ آن‌وقت هر ریزالور با پرسش‌های رمزگذاری‌شده زیر دامنه خودت تست می‌شود و فقط جواب واقعی از دامنه‌ات نشان تأیید می‌گیرد. بدون دامنه، اسکن عمومی است."
-                )
-            )
             Spacer(modifier = Modifier.then(if (compactHeight) Modifier.height(8.dp) else Modifier.weight(1f)))
         }
     }
@@ -3685,6 +3846,14 @@ private fun ResultsScreen(
     )
     val scope = rememberCoroutineScope()
     val compactHeight = LocalCompactHeight.current
+    val resultsTips = listOf(
+        "روی هر ریزالور بزن تا آی‌پی‌اش کپی شود؛ ستاره کنارش آن را علاقه‌مندی می‌کند.",
+        "روی برچسب «عالی / خوب / متوسط» بزن تا ببینی امتیازش از کجا آمده.",
+        "دکمه سبز «کپی ۱۰ بهترین» را با همان فیلترهای فعال کپی می‌کند.",
+        "آیکون لغزنده فیلترهاست (پینگ، کیفیت، علاقه‌مندی و جست‌وجو)؛ آیکون اشتراک گزینه‌هاست (کپی همه، خروجی txt، اشتراک و تست سریع).",
+        "بهترین‌ها را در SlipNet یا WhiteDNS بگذار و همان‌جا تست نهایی را بگیر.",
+        "اگر کانفیگت دامنه تونل دارد حتماً از تنظیمات واردش کن؛ اسکن با همان دامنه تست می‌شود و فقط ریزالورهایی نشان «برای دامنه‌ات تأیید شد» می‌گیرند که جواب واقعی از دامنه‌ات برگردانند. بدون دامنه اسکن عمومی است و برای DNSTT تضمینی نیست."
+    )
     // عوض‌کردن فیلتر یا جست‌وجو یعنی شروع از اول لیست.
     LaunchedEffect(pingLimit, qualityFilter, sortByPing, search, favoritesOnly, domainOnly) {
         if (filtered.isNotEmpty()) resultsList.listState.scrollToItem(0)
@@ -3699,12 +3868,18 @@ private fun ResultsScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                viewingTitle ?: "بهترین ریزالورها",
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Black,
-                color = palette.ink
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    viewingTitle ?: "بهترین ریزالورها",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Black,
+                    color = palette.ink
+                )
+                if (baseResults.isNotEmpty()) {
+                    Spacer(modifier = Modifier.width(2.dp))
+                    GuideIconButton("نتیجه", resultsTips)
+                }
+            }
             if (viewingTitle != null) {
                 TactileButton(
                     text = "تاریخچه",
@@ -4155,16 +4330,7 @@ private fun ResultsScreen(
                 )
             }
             Spacer(modifier = Modifier.height(9.dp))
-            TipsCard(
-                listOf(
-                    "روی هر ریزالور بزن تا آی‌پی‌اش کپی شود؛ ستاره کنارش آن را علاقه‌مندی می‌کند.",
-                    "روی برچسب «عالی / خوب / متوسط» بزن تا ببینی امتیازش از کجا آمده.",
-                    "دکمه سبز «کپی ۱۰ بهترین» را با همان فیلترهای فعال کپی می‌کند.",
-                    "آیکون لغزنده فیلترهاست (پینگ، کیفیت، علاقه‌مندی و جست‌وجو)؛ آیکون اشتراک گزینه‌هاست (کپی همه، خروجی txt، اشتراک و تست سریع).",
-                    "بهترین‌ها را در SlipNet یا WhiteDNS بگذار و همان‌جا تست نهایی را بگیر.",
-                    "اگر کانفیگت دامنه تونل دارد حتماً از تنظیمات واردش کن؛ اسکن با همان دامنه تست می‌شود و فقط ریزالورهایی نشان «برای دامنه‌ات تأیید شد» می‌گیرند که جواب واقعی از دامنه‌ات برگردانند. بدون دامنه اسکن عمومی است و برای DNSTT تضمینی نیست."
-                )
-            )
+            TipsCard(resultsTips)
             Spacer(modifier = Modifier.then(if (compactHeight) Modifier.height(8.dp) else Modifier.weight(1f)))
         } else if (filtered.isEmpty()) {
             PanelCard(modifier = Modifier.fillMaxWidth()) {
@@ -4210,6 +4376,12 @@ private fun HistoryScreen(
     val historyHaptic = rememberButtonHaptic()
     var confirmClear by remember { mutableStateOf(false) }
     val historyListState = rememberLazyListState()
+    val historyTips = listOf(
+        "روی هر اسکن بزن تا نتیجه‌اش را ببینی و از همان‌جا کپی کنی.",
+        "هر اسکن با شبکه خودش ذخیره می‌شود و با اسکن قبلی همان شبکه مقایسه می‌شود.",
+        "«اسکن دوباره همین‌ها» فقط سالم‌های همان اسکن ذخیره‌شده را دوباره تست می‌کند.",
+        "آخرین ۳۰ اسکن نگه داشته می‌شود و با بستن برنامه هم می‌ماند؛ حذف تکی و پاک کردن همه هم همین‌جاست."
+    )
     // اسکن تازه که به اول تاریخچه آمد، لیست هم از اول نشان داده شود.
     LaunchedEffect(history.firstOrNull()?.id) {
         if (history.isNotEmpty()) historyListState.scrollToItem(0)
@@ -4224,7 +4396,13 @@ private fun HistoryScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("اسکن‌های قبلی", fontSize = 15.sp, fontWeight = FontWeight.Black, color = palette.ink)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("اسکن‌های قبلی", fontSize = 15.sp, fontWeight = FontWeight.Black, color = palette.ink)
+                if (history.isNotEmpty()) {
+                    Spacer(modifier = Modifier.width(2.dp))
+                    GuideIconButton("تاریخچه", historyTips)
+                }
+            }
             if (history.isNotEmpty()) {
                 TactileButton(
                     text = if (confirmClear) "مطمئنی؟ پاک کن" else "پاک کردن همه",
@@ -4260,14 +4438,7 @@ private fun HistoryScreen(
                 )
             }
             Spacer(modifier = Modifier.height(9.dp))
-            TipsCard(
-                listOf(
-                    "روی هر اسکن بزن تا نتیجه‌اش را ببینی و از همان‌جا کپی کنی.",
-                    "هر اسکن با شبکه خودش ذخیره می‌شود و با اسکن قبلی همان شبکه مقایسه می‌شود.",
-                    "«اسکن دوباره همین‌ها» فقط سالم‌های همان اسکن ذخیره‌شده را دوباره تست می‌کند.",
-                    "آخرین ۳۰ اسکن نگه داشته می‌شود و با بستن برنامه هم می‌ماند؛ حذف تکی و پاک کردن همه هم همین‌جاست."
-                )
-            )
+            TipsCard(historyTips)
             Spacer(modifier = Modifier.then(if (compactHeight) Modifier.height(8.dp) else Modifier.weight(1f)))
         } else {
             // خلاصه بالای تاریخچه
@@ -4462,8 +4633,19 @@ private fun SettingsScreen(
     val context = LocalContext.current
     // فقط یک بخش تنظیمات هم‌زمان باز است؛ انتخابش با چرخش صفحه هم می‌ماند.
     var openSection by rememberSaveable { mutableStateOf("") }
+    val settingsTips = listOf(
+        "ظاهر برنامه را خودکار، روشن یا تیره کن؛ «فونت و دکمه بزرگ» خواندن و زدن را راحت‌تر می‌کند.",
+        "دامنه تونل اختیاری است و بیشتر کاربرها ندارند؛ خالی بماند اسکن عمومی کار می‌کند. اگر کانفیگت دامنه داده همان را بچسبان تا تست وابسته به دامنه‌ات شود، نه دامنه‌هایی مثل google.com.",
+        "اگر اینترنت قطع یا ملی است، از «لیست ریزالورها ← آماده آفلاین» استفاده کن؛ همه رنج‌ها داخل برنامه‌اند و می‌توانی فقط یک بسته را اسکن کنی یا با لیست فعلی ترکیبش کنی. آخرین اسکن و علاقه‌مندی‌ها هم منبع آماده‌اند.",
+        "در «لیست ریزالورها ← وارد کردن» وقتی اینترنت هست به‌روز کن یا لیست خودت را با چسباندن، رنج آی‌پی، فایل txt/csv/json یا نشانی https وارد کن؛ خروجی و اشتراک لیست فعلی آفلاین هم کار می‌کند و «پاک کردن لیست من» تو را به همه رنج‌ها برمی‌گرداند.",
+        "از تاریخچه و علاقه‌مندی‌ها پشتیبان بگیر تا با عوض کردن گوشی برشان گردانی؛ «راهنمای شروع» هم آموزش اولین اجرا را دوباره نشان می‌دهد."
+    )
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Text("تنظیمات", fontSize = 17.sp, fontWeight = FontWeight.Black, color = palette.ink)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("تنظیمات", fontSize = 17.sp, fontWeight = FontWeight.Black, color = palette.ink)
+            Spacer(modifier = Modifier.width(2.dp))
+            GuideIconButton("تنظیمات", settingsTips)
+        }
         Spacer(modifier = Modifier.height(3.dp))
         Text(
             "هر بخش را بزن تا باز شود؛ بقیه خودشان بسته می‌شوند.",
@@ -5026,18 +5208,6 @@ private fun SettingsScreen(
                     }
                 }
         }
-        Spacer(modifier = Modifier.height(10.dp))
-        TipsCard(
-            open = openSection == "tips",
-            onOpenChange = { openSection = if (it) "tips" else "" },
-            tips = listOf(
-                "ظاهر برنامه را خودکار، روشن یا تیره کن؛ «فونت و دکمه بزرگ» خواندن و زدن را راحت‌تر می‌کند.",
-                "دامنه تونل اختیاری است و بیشتر کاربرها ندارند؛ خالی بماند اسکن عمومی کار می‌کند. اگر کانفیگت دامنه داده همان را بچسبان تا تست وابسته به دامنه‌ات شود، نه دامنه‌هایی مثل google.com.",
-                "اگر اینترنت قطع یا ملی است، از «لیست ریزالورها ← آماده آفلاین» استفاده کن؛ همه رنج‌ها داخل برنامه‌اند و می‌توانی فقط یک بسته را اسکن کنی یا با لیست فعلی ترکیبش کنی. آخرین اسکن و علاقه‌مندی‌ها هم منبع آماده‌اند.",
-                "در «لیست ریزالورها ← وارد کردن» وقتی اینترنت هست به‌روز کن یا لیست خودت را با چسباندن، رنج آی‌پی، فایل txt/csv/json یا نشانی https وارد کن؛ خروجی و اشتراک لیست فعلی آفلاین هم کار می‌کند و «پاک کردن لیست من» تو را به همه رنج‌ها برمی‌گرداند.",
-                "از تاریخچه و علاقه‌مندی‌ها پشتیبان بگیر تا با عوض کردن گوشی برشان گردانی؛ «راهنمای شروع» هم آموزش اولین اجرا را دوباره نشان می‌دهد."
-            )
-        )
         Spacer(modifier = Modifier.height(10.dp))
         TriggerSection(
             title = "راهنما و درباره برنامه",
