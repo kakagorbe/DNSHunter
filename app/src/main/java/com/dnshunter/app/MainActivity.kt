@@ -124,6 +124,7 @@ import androidx.compose.ui.unit.sp
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -373,7 +374,9 @@ private data class ScanRecord(
     val network: String,
     val timestamp: Long,
     val hijackedCount: Int,
-    val results: List<ResolverResult>
+    val results: List<ResolverResult>,
+    /** اسکن با «پایان و دیدن نتیجه‌ها» زودتر تمام شده است. */
+    val partial: Boolean = false
 )
 
 /** ذخیره دائمی تاریخچه و حالت تم روی خود گوشی؛ هیچ داده‌ای بیرون نمی‌رود. */
@@ -565,7 +568,8 @@ private object Store {
                     network = obj.getString("network"),
                     timestamp = obj.getLong("time"),
                     hijackedCount = obj.optInt("hijacked"),
-                    results = results
+                    results = results,
+                    partial = obj.optBoolean("partial")
                 )
             }
         } catch (e: Exception) {
@@ -585,6 +589,7 @@ private object Store {
                         .put("network", record.network)
                         .put("time", record.timestamp)
                         .put("hijacked", record.hijackedCount)
+                        .put("partial", record.partial)
                         .put("results", resultsArray)
                 )
             }
@@ -1237,7 +1242,11 @@ private fun TipsCard(tips: List<String>) {
 }
 
 /** اعلان پایان اسکن؛ زدن روی آن برنامه را باز می‌کند. */
-private fun notifyScanFinished(context: Context, results: List<ResolverResult>) {
+private fun notifyScanFinished(
+    context: Context,
+    results: List<ResolverResult>,
+    partial: Boolean = false
+) {
     try {
         val manager =
             context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -1270,12 +1279,14 @@ private fun notifyScanFinished(context: Context, results: List<ResolverResult>) 
         // دکمه دیدن نتیجه‌ها، تا هر دو اعلان یک‌دست و مرتب باشند.
         val compact = ScanService.notificationViews(
             context, R.layout.notification_scan_compact,
-            title = "اسکن به پایان رسید", text = text,
+            title = if (partial) "اسکن زودتر به پایان رسید" else "اسکن به پایان رسید",
+            text = text,
             percent = -1, actionLabel = null, action = null
         )
         val full = ScanService.notificationViews(
             context, R.layout.notification_scan,
-            title = "اسکن به پایان رسید", text = text,
+            title = if (partial) "اسکن زودتر به پایان رسید" else "اسکن به پایان رسید",
+            text = text,
             percent = -1, actionLabel = "دیدن نتیجه‌ها", action = pending
         )
         val notification = android.app.Notification.Builder(context, "scan_done")
@@ -1285,7 +1296,7 @@ private fun notifyScanFinished(context: Context, results: List<ResolverResult>) 
                     context, R.color.notification_gold
                 )
             )
-            .setContentTitle("اسکن به پایان رسید")
+            .setContentTitle(if (partial) "اسکن زودتر به پایان رسید" else "اسکن به پایان رسید")
             .setContentText(text)
             .setStyle(android.app.Notification.DecoratedCustomViewStyle())
             .setCustomContentView(compact)
@@ -1351,6 +1362,9 @@ private fun DnsHunterApp(
     var resumeOnlyIps by remember { mutableStateOf<List<String>?>(null) }
     var networkLabel by remember { mutableStateOf(detectNetwork(context)) }
     var scanJob by remember { mutableStateOf<Job?>(null) }
+    // مرحله‌ای که کاربر در آن «پایان و دیدن نتیجه‌ها» را زده است.
+    val finishAtStage = remember { AtomicInteger(0) }
+    var finishing by remember { mutableStateOf(false) }
     var generation by remember { mutableIntStateOf(0) }
     var defaultResolverCount by remember { mutableIntStateOf(DnsScanner.loadResolvers(context).size) }
     var customResolvers by remember { mutableStateOf(Store.loadCustomResolvers(context)) }
@@ -1501,6 +1515,7 @@ private fun DnsHunterApp(
     }
 
     fun stopScan() {
+        finishing = false
         generation++
         scanJob?.cancel()
         scanJob = null
@@ -1508,6 +1523,37 @@ private fun DnsHunterApp(
         ScanService.stop(context)
         // ادامه از همان‌جا ممکن است؛ بررسی‌شده‌ها و سالم‌ها نگه داشته می‌شوند.
         canResume = synchronized(checkedLock) { checkedIps.isNotEmpty() }
+    }
+
+    /**
+     * پایان زودهنگام: برخلاف توقف که برای ادامه نگه می‌دارد، بقیه اسکن
+     * رد می‌شود و فقط پیدا‌شده‌های تا اینجا به نتیجه می‌روند. در مرحله ۱
+     * سالم‌ها اول تست عمیق و امتیاز می‌گیرند؛ اگر در مرحله ۲ دوباره زده
+     * شود، فقط نتیجه‌های کامل‌شده نهایی می‌شوند.
+     */
+    fun finishScan() {
+        if (!scanning) return
+        if (finishing && scanStage == 1) return
+        finishAtStage.set(scanStage)
+        finishing = true
+        ScanService.updateProgress(
+            context.applicationContext,
+            if (total > 0) checked * 100 / total else 0,
+            if (scanStage == 1) {
+                "در حال پایان دادن — سالم‌های پیدا‌شده تست می‌شوند"
+            } else {
+                "در حال پایان دادن — نتیجه‌های آماده نهایی می‌شوند"
+            }
+        )
+        Toast.makeText(
+            context,
+            if (scanStage == 1) {
+                "باشه؛ بقیه لیست رد می‌شود و همین پیدا‌شده‌ها به نتیجه می‌روند"
+            } else {
+                "باشه؛ همین نتیجه‌های آماده نهایی می‌شوند"
+            },
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
     fun startScan(onlyIps: List<String>? = null, resume: Boolean = false) {
@@ -1523,9 +1569,12 @@ private fun DnsHunterApp(
         ensureNotificationPermission()
         // اسکن در پس‌زمینه هم زنده بماند؛ دکمه توقف اعلان همین stopScan را می‌زند.
         ScanService.onStopRequested = { stopScan() }
+        ScanService.onFinishRequested = { finishScan() }
         ScanService.start(context, "در حال آماده‌سازی…")
         val scanNetwork = networkLabel
         val myGeneration = ++generation
+        finishAtStage.set(0)
+        finishing = false
         scanning = true
         scanStage = 1
         hijackedCount = 0
@@ -1604,6 +1653,7 @@ private fun DnsHunterApp(
                     onCheckedIp = { ip ->
                         synchronized(checkedLock) { checkedIps.add(ip) }
                     },
+                    finishAtStage = finishAtStage,
                     onAlive = { result ->
                         if (myGeneration == generation) {
                             synchronized(liveLock) {
@@ -1626,14 +1676,27 @@ private fun DnsHunterApp(
                         network = scanNetwork,
                         timestamp = System.currentTimeMillis(),
                         hijackedCount = outcome.hijackedCount,
-                        results = outcome.results
+                        results = outcome.results,
+                        partial = outcome.partial
                     )
                     history = (listOf(record) + history).take(30)
                     Store.saveHistory(context.applicationContext, history)
-                    notifyScanFinished(context.applicationContext, outcome.results)
+                    notifyScanFinished(context.applicationContext, outcome.results, outcome.partial)
                     buttonHaptic(true)
                     canResume = false
+                    finishing = false
                     synchronized(checkedLock) { checkedIps.clear() }
+                    if (outcome.partial) {
+                        Toast.makeText(
+                            context,
+                            if (outcome.results.isEmpty()) {
+                                "اسکن زودتر تمام شد؛ هنوز ریزالور سالمی پیدا نشده بود"
+                            } else {
+                                "اسکن زودتر تمام شد؛ ${fa(outcome.results.size)} ریزالور سالم به نتیجه آمد"
+                            },
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
                     tab = 1
                 }
             } catch (e: CancellationException) {
@@ -1642,6 +1705,7 @@ private fun DnsHunterApp(
                 flushJob.cancel()
                 if (myGeneration == generation) {
                     scanning = false
+                    finishing = false
                     ScanService.stop(context.applicationContext)
                 }
             }
@@ -1654,6 +1718,7 @@ private fun DnsHunterApp(
         ensureNotificationPermission()
         retesting = true
         ScanService.onStopRequested = { retestJob?.cancel() }
+        ScanService.onFinishRequested = null
         ScanService.start(context, "تست دوباره بهترین‌ها…")
         retestJob = scanScope.launch {
             try {
@@ -1774,14 +1839,20 @@ private fun DnsHunterApp(
                     },
                     canResume = canResume,
                     onResume = { startScan(resumeOnlyIps, resume = true) },
+                    finishing = finishing,
+                    onFinishScan = { finishScan() },
                     onQualityClick = { qualityInfo = it }
                 )
                 1 -> ResultsScreen(
                     results = shownResults,
                     scanning = scanning,
+                    scanStage = scanStage,
+                    finishing = finishing,
+                    onFinishScan = { finishScan() },
                     hijackedCount = shownHijacked,
                     viewingTitle = viewingRecord?.let {
-                        "اسکن ${it.network} · ${faDate(it.timestamp)}"
+                        "اسکن ${it.network} · ${faDate(it.timestamp)}" +
+                            if (it.partial) " · پایان زودهنگام" else ""
                     },
                     onBackToHistory = {
                         viewingRecord = null
@@ -2338,6 +2409,8 @@ private fun ScanScreen(
     onQuickModeChange: (Boolean) -> Unit,
     canResume: Boolean,
     onResume: () -> Unit,
+    finishing: Boolean,
+    onFinishScan: () -> Unit,
     onQualityClick: (ResolverResult) -> Unit
 ) {
     val palette = LocalPalette.current
@@ -2419,13 +2492,38 @@ private fun ScanScreen(
                     }
                 }
                 if (scanning) {
-                    TactileButton(
-                        text = "در حال بررسی… توقف",
-                        background = WarningBg,
-                        lip = WarningLip,
-                        onClick = onToggleScan,
-                        modifier = Modifier.fillMaxWidth(),
-                        loading = true
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TactileButton(
+                            text = when {
+                                finishing && scanStage == 1 -> "در حال پایان دادن…"
+                                finishing -> "پایان فوری و دیدن نتیجه‌ها"
+                                else -> "پایان و دیدن نتیجه‌ها"
+                            },
+                            background = SuccessBg,
+                            lip = SuccessLip,
+                            onClick = onFinishScan,
+                            modifier = Modifier.weight(1.5f),
+                            height = 52.dp, radius = 16.dp, fontSize = 14f,
+                            loading = finishing && scanStage == 1,
+                            enabled = !(finishing && scanStage == 1),
+                            strongHaptic = true
+                        )
+                        TactileButton(
+                            text = "توقف",
+                            background = WarningBg,
+                            lip = WarningLip,
+                            onClick = onToggleScan,
+                            modifier = Modifier.weight(1f),
+                            height = 52.dp, radius = 16.dp, fontSize = 14f,
+                            loading = !finishing
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        "«توقف» برای ادامه از همان‌جاست؛ «پایان» بقیه را رد می‌کند و همین پیدا‌شده‌ها را به نتیجه می‌برد.",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.muted
                     )
                 } else {
                     TactileButton(
@@ -2683,7 +2781,8 @@ private fun ScanScreen(
                     "برای وای‌فای و دیتای گوشی جدا اسکن بزن؛ سالم هر شبکه فرق می‌کند.",
                     "اسکن سریع بخشی از لیست را زودتر بررسی می‌کند؛ اسکن کامل همه لیست را دقیق‌تر و کندتر.",
                     "وسط اسکن می‌توانی بروی برنامه دیگر؛ اسکن ادامه دارد و درصد و تعداد سالم‌ها را در اعلان می‌بینی.",
-                    "اگر اسکن را متوقف کردی، با «ادامه اسکن از همان‌جا» از همان نقطه ادامه می‌دهد."
+                    "اگر اسکن را متوقف کردی، با «ادامه اسکن از همان‌جا» از همان نقطه ادامه می‌دهد.",
+                    "اگر همین پیدا‌شده‌ها کافی است، «پایان و دیدن نتیجه‌ها» بقیه را رد می‌کند و فقط همان‌ها را به نتیجه می‌برد."
                 )
             )
             Spacer(modifier = Modifier.weight(1f))
@@ -2695,6 +2794,9 @@ private fun ScanScreen(
 private fun ResultsScreen(
     results: List<ResolverResult>,
     scanning: Boolean,
+    scanStage: Int,
+    finishing: Boolean,
+    onFinishScan: () -> Unit,
     hijackedCount: Int,
     viewingTitle: String?,
     onBackToHistory: () -> Unit,
@@ -2857,6 +2959,25 @@ private fun ResultsScreen(
                 },
                 enabled = results.isNotEmpty() || favorites.isNotEmpty()
             ) { color -> OptionsShareIcon(color) }
+        }
+
+        if (scanning) {
+            Spacer(modifier = Modifier.height(8.dp))
+            TactileButton(
+                text = when {
+                    finishing && scanStage == 1 -> "در حال پایان دادن…"
+                    finishing -> "پایان فوری و دیدن نتیجه‌ها"
+                    else -> "همین‌ها کافی است؛ پایان و دیدن نتیجه‌ها"
+                },
+                background = PrimaryBg,
+                lip = PrimaryLip,
+                onClick = onFinishScan,
+                modifier = Modifier.fillMaxWidth(),
+                height = 48.dp, radius = 14.dp, fontSize = 14f,
+                loading = finishing && scanStage == 1,
+                enabled = !(finishing && scanStage == 1),
+                strongHaptic = true
+            )
         }
 
         AnimatedVisibility(visible = filtersOpen) {
@@ -3321,6 +3442,15 @@ private fun HistoryScreen(
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     "${fa(record.hijackedCount)} هایجک‌کننده حذف شده بود.",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.warningText
+                                )
+                            }
+                            if (record.partial) {
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    "پایان زودهنگام؛ فقط پیدا‌شده‌های تا همان لحظه.",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = palette.warningText

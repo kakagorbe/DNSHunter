@@ -50,6 +50,16 @@ class ScanService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_FINISH) {
+            // پایان زودهنگام: سرویس نمی‌خوابد؛ اسکن پیدا‌شده‌ها را
+            // نهایی می‌کند و خودش در پایان سرویس را متوقف می‌کند.
+            try {
+                onFinishRequested?.invoke()
+            } catch (e: Exception) {
+                // پایان دادن نباید برنامه را خراب کند.
+            }
+            return START_NOT_STICKY
+        }
         if (intent?.action == ACTION_STOP) {
             val callback = onStopRequested
             onStopRequested = null
@@ -109,6 +119,7 @@ class ScanService : Service() {
     companion object {
         private const val ACTION_START = "com.dnshunter.app.SCAN_START"
         private const val ACTION_STOP = "com.dnshunter.app.SCAN_STOP"
+        private const val ACTION_FINISH = "com.dnshunter.app.SCAN_FINISH"
         private const val EXTRA_PERCENT = "percent"
         private const val EXTRA_TEXT = "text"
         private const val CHANNEL_ID = "scan_running"
@@ -117,6 +128,10 @@ class ScanService : Service() {
         /** دکمه توقف اعلان این را صدا می‌زند تا خود اسکن هم بایستد. */
         @Volatile
         var onStopRequested: (() -> Unit)? = null
+
+        /** دکمه «پایان» اعلان: بقیه رد شود و پیدا‌شده‌ها به نتیجه بروند. */
+        @Volatile
+        var onFinishRequested: (() -> Unit)? = null
 
         @Volatile
         private var running = false
@@ -156,6 +171,7 @@ class ScanService : Service() {
 
         fun stop(context: Context) {
             onStopRequested = null
+            onFinishRequested = null
             val service = instance
             if (service != null) {
                 service.stopSelfSafely()
@@ -204,6 +220,13 @@ class ScanService : Service() {
                 context, 11, stopIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
+            val finishIntent = Intent(context, ScanService::class.java).apply {
+                action = ACTION_FINISH
+            }
+            val finishPending = PendingIntent.getService(
+                context, 12, finishIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
             val safePercent = percent.coerceIn(0, 100)
             // چیدمان سفارشی، چون قالب پیش‌فرض بعضی گوشی‌ها (مثل سامسونگ)
             // متن پیشرفت را ریز و چسبیده کنار عنوان می‌گذارد و ترتیب
@@ -218,7 +241,9 @@ class ScanService : Service() {
                 context, R.layout.notification_scan,
                 title = "اسکن ریزالورها", text = text,
                 percent = safePercent,
-                actionLabel = "توقف اسکن", action = stopPending
+                actionLabel = "توقف اسکن", action = stopPending,
+                secondActionLabel = if (onFinishRequested != null) "پایان و نتیجه‌ها" else null,
+                secondAction = if (onFinishRequested != null) finishPending else null
             )
             return Notification.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification)
@@ -250,7 +275,9 @@ class ScanService : Service() {
             text: String,
             percent: Int,
             actionLabel: String?,
-            action: PendingIntent?
+            action: PendingIntent?,
+            secondActionLabel: String? = null,
+            secondAction: PendingIntent? = null
         ): RemoteViews {
             val views = RemoteViews(context.packageName, layoutId)
             // نشان راست‌به‌چپ اول متن تا درصد و عدد فارسی جابه‌جا نشوند.
@@ -271,6 +298,17 @@ class ScanService : Service() {
                 views.setOnClickPendingIntent(R.id.notification_action, action)
             } else if (layoutId == R.layout.notification_scan) {
                 views.setViewVisibility(R.id.notification_action_row, View.GONE)
+            }
+            if (layoutId == R.layout.notification_scan) {
+                if (secondActionLabel != null && secondAction != null) {
+                    views.setViewVisibility(R.id.notification_finish_action, View.VISIBLE)
+                    views.setTextViewText(R.id.notification_finish_action, secondActionLabel)
+                    views.setOnClickPendingIntent(
+                        R.id.notification_finish_action, secondAction
+                    )
+                } else {
+                    views.setViewVisibility(R.id.notification_finish_action, View.GONE)
+                }
             }
             return views
         }

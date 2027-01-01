@@ -45,7 +45,9 @@ data class ResolverResult(
 
 data class ScanOutcome(
     val results: List<ResolverResult>,
-    val hijackedCount: Int
+    val hijackedCount: Int,
+    /** کاربر زودتر پایان داده و فقط پیدا‌شده‌های تا همان لحظه آمده‌اند. */
+    val partial: Boolean = false
 )
 
 /**
@@ -153,7 +155,13 @@ object DnsScanner {
         skipIps: Set<String> = emptySet(),
         /** سالم‌های پیدا‌شده قبل از توقف، برای ادامه از همان‌جا. */
         seedAlive: List<ResolverResult> = emptyList(),
-        onCheckedIp: (String) -> Unit = {}
+        onCheckedIp: (String) -> Unit = {},
+        /**
+         * پایان زودهنگام به انتخاب کاربر: ۱ یعنی بقیه مرحله ۱ رد شود و
+         * سالم‌های پیدا‌شده تست عمیق شوند؛ ۲ یعنی بقیه تست عمیق هم رد
+         * شود و فقط نتیجه‌های کامل‌شده نهایی شوند.
+         */
+        finishAtStage: AtomicInteger = AtomicInteger(0)
     ): ScanOutcome {
         val allResolvers = onlyIps?.filter { isValidIpv4(it) }?.distinct()
             ?: withContext(Dispatchers.IO) { loadResolvers(context) }
@@ -167,6 +175,8 @@ object DnsScanner {
         val total = resolvers.size
         val checked = AtomicInteger(0)
         val healthy = AtomicInteger(0)
+        val skippedStageOne = AtomicInteger(0)
+        val skippedStageTwo = AtomicInteger(0)
         val semaphore = Semaphore(CONCURRENCY)
         // سوکت‌های باز نگه داشته می‌شوند تا موقع توقف، همه فوراً بسته شوند
         // و اسکن واقعاً بایستد، نه اینکه تا تایم‌اوت ادامه پیدا کند.
@@ -195,6 +205,10 @@ object DnsScanner {
                     async(scanDispatcher) {
                         semaphore.withPermit {
                             coroutineContext.ensureActive()
+                            if (finishAtStage.get() == 1) {
+                                skippedStageOne.incrementAndGet()
+                                return@withPermit null
+                            }
                             val ping = query(ip, TEST_DOMAIN, TYPE_A, null, TIMEOUT_MS, activeSockets, cancelled)
                                 ?.takeIf { it.rcode == RCODE_NOERROR && it.hasA && !it.truncated }
                                 ?.pingMs
@@ -232,6 +246,14 @@ object DnsScanner {
                     async(scanDispatcher) {
                         deepSemaphore.withPermit {
                             coroutineContext.ensureActive()
+                            if (finishAtStage.get() == 2) {
+                                skippedStageTwo.incrementAndGet()
+                                onProgress(
+                                    2, deepChecked.incrementAndGet(),
+                                    deepTotal, goodCount.get()
+                                )
+                                return@withPermit null
+                            }
                             val result = deepTest(ip, ping, nonce, activeSockets, cancelled, tunnelDomain)
                             if (result == null) hijackedCount.incrementAndGet()
                             val doneCount = deepChecked.incrementAndGet()
@@ -249,7 +271,11 @@ object DnsScanner {
             val sorted = results.sortedWith(
                 compareByDescending<ResolverResult> { it.score }.thenBy { it.pingMs }
             )
-            return ScanOutcome(results = sorted, hijackedCount = hijackedCount.get())
+            return ScanOutcome(
+                results = sorted,
+                hijackedCount = hijackedCount.get(),
+                partial = skippedStageOne.get() > 0 || skippedStageTwo.get() > 0
+            )
         } finally {
             cancelHandle?.dispose()
         }
