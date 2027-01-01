@@ -198,6 +198,32 @@ val generateIcon by tasks.registering(GenerateIconTask::class) {
     outputDir.set(layout.buildDirectory.dir("generated/res/icon"))
 }
 
+// صداهای نرم کلید مکانیکی دکمه‌ها (سری Keyboard_Tactile، مجوز CC0)
+// به‌صورت متنی در app/sound نگه داشته می‌شوند و هنگام بیلد به raw تبدیل
+// می‌شوند، چون فایل باینری در ریپو نگه داشته نمی‌شود.
+abstract class GenerateSoundTask : DefaultTask() {
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val rawDir = File(outputDir.get().asFile, "raw")
+        rawDir.mkdirs()
+        listOf(
+            "button_click", "button_main", "button_tab",
+            "button_trigger", "button_chip", "button_copy"
+        ).forEach { name ->
+            val b64 = File(project.projectDir, "sound/$name.b64")
+                .readText().replace("\\s".toRegex(), "")
+            File(rawDir, "$name.ogg").writeBytes(Base64.getDecoder().decode(b64))
+        }
+    }
+}
+
+val generateSound by tasks.registering(GenerateSoundTask::class) {
+    outputDir.set(layout.buildDirectory.dir("generated/res/sound"))
+}
+
 androidComponents {
     onVariants { variant ->
         variant.sources.res?.addGeneratedSourceDirectory(
@@ -207,6 +233,10 @@ androidComponents {
         variant.sources.res?.addGeneratedSourceDirectory(
             generateIcon,
             GenerateIconTask::outputDir
+        )
+        variant.sources.res?.addGeneratedSourceDirectory(
+            generateSound,
+            GenerateSoundTask::outputDir
         )
     }
 }

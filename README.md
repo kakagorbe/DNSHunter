@@ -141,6 +141,7 @@ gradle assembleDebug
   (مجوز MIT، Copyright (c) 2026 SamNet Technologies)
   و چند ریزالور شناخته‌شده ایرانی به آن اضافه شده است.
   به‌روزرسانی آنلاین لیست هم از همان منبع است.
+- صدای نرم کلید مکانیکی دکمه‌ها از سری Keyboard_Tactile ساخته StavSounds در Freesound است (مجوز CC0) و نسخه داخل برنامه نرم‌تر شده است.
 - ایده تست‌های سلامت و اندازه پاسخ از [StormDNS](https://github.com/nullroute1970/StormDNS)
   (مجوز MIT) الهام گرفته شده است.
 - WhiteDNS و SlipNet اوپن‌سورس نیستند؛ از کدشان استفاده نشده و فقط

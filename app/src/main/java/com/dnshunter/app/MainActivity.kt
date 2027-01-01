@@ -7,6 +7,9 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.SoundPool
 import android.os.Build
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -221,18 +224,112 @@ private val DarkPalette = Palette(
 private val LocalPalette = staticCompositionLocalOf { LightPalette }
 private val LocalBigUi = staticCompositionLocalOf { false }
 private val LocalHapticEnabled = staticCompositionLocalOf { true }
+private val LocalSoundEnabled = staticCompositionLocalOf { true }
 
 /**
- * لرزش خیلی خفیف دکمه‌ها برای حس تاکتیلی؛ صدای دکمه نداریم.
- * از بازخورد لمسی خود سیستم استفاده می‌شود، پس تنظیمات لرزش گوشی
- * رعایت می‌شود و مجوز جدا لازم نیست.
+ * صدای نرم کلید مکانیکی دکمه‌ها (انتخاب امین: نمونه تاکتیلی آخر).
+ * منبع: سری Keyboard_Tactile از StavSounds در Freesound، مجوز CC0؛
+ * هر دسته دکمه صدای خودش را دارد، مثل کلیدهای مختلف کیبورد؛
+ * نسخه داخل برنامه نرم‌تر و کوتاه‌تر شده است.
+ * با SoundPool پخش می‌شود تا بدون تأخیر باشد؛ حالت بی‌صدا/لرزش
+ * گوشی رعایت می‌شود و پخش‌های پشت سر هم محدود می‌شوند.
+ */
+private enum class KeySound { DEFAULT, MAIN, TAB, TRIGGER, CHIP, COPY }
+
+private object ButtonSound {
+    private var pool: SoundPool? = null
+    private val soundIds = mutableMapOf<KeySound, Int>()
+    private val loadedIds = mutableSetOf<Int>()
+    private var lastPlayAt = 0L
+
+    private fun resFor(kind: KeySound): Int = when (kind) {
+        KeySound.MAIN -> R.raw.button_main
+        KeySound.TAB -> R.raw.button_tab
+        KeySound.TRIGGER -> R.raw.button_trigger
+        KeySound.CHIP -> R.raw.button_chip
+        KeySound.COPY -> R.raw.button_copy
+        KeySound.DEFAULT -> R.raw.button_click
+    }
+
+    private fun baseRate(kind: KeySound): Float = when (kind) {
+        KeySound.MAIN -> 0.88f
+        KeySound.TAB -> 0.94f
+        KeySound.TRIGGER -> 1.0f
+        KeySound.CHIP -> 1.12f
+        KeySound.COPY -> 1.05f
+        KeySound.DEFAULT -> 1.0f
+    }
+
+    private fun baseVolume(kind: KeySound): Float = when (kind) {
+        KeySound.MAIN -> 0.65f
+        KeySound.CHIP -> 0.42f
+        KeySound.TAB -> 0.5f
+        else -> 0.55f
+    }
+
+    fun play(context: Context, kind: KeySound = KeySound.DEFAULT, rateOffset: Float = 0f) {
+        try {
+            val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            if (audio != null && audio.ringerMode != AudioManager.RINGER_MODE_NORMAL) return
+            val now = System.currentTimeMillis()
+            if (now - lastPlayAt < 70) return
+            lastPlayAt = now
+            if (pool == null) {
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                pool = SoundPool.Builder()
+                    .setMaxStreams(2)
+                    .setAudioAttributes(attrs)
+                    .build()
+                pool?.setOnLoadCompleteListener { _, sampleId, status ->
+                    if (status == 0) loadedIds.add(sampleId)
+                }
+                KeySound.values().forEach { k ->
+                    soundIds[k] = pool?.load(context, resFor(k), 1) ?: 0
+                }
+                return
+            }
+            val id = soundIds[kind] ?: 0
+            if (id != 0 && loadedIds.contains(id)) {
+                // تغییر خیلی ریز هر ضربه تا صدا دقیقاً تکراری نباشد.
+                val jitter = (kotlin.random.Random.nextFloat() - 0.5f) * 0.06f
+                val rate = (baseRate(kind) + rateOffset + jitter).coerceIn(0.7f, 1.35f)
+                val vol = baseVolume(kind)
+                pool?.play(id, vol, vol, 1, 0, rate)
+            }
+        } catch (e: Exception) {
+            // صدای دکمه نباید برنامه را خراب کند.
+        }
+    }
+
+    /** پیش‌بارگذاری تا اولین ضربه هم صدا داشته باشد. */
+    fun preload(context: Context) {
+        if (pool == null) {
+            lastPlayAt = 0L
+            play(context)
+            lastPlayAt = 0L
+        }
+    }
+}
+
+/**
+ * لرزش خیلی خفیف و صدای نرم دکمه‌ها برای حس تاکتیلی.
+ * هر دو از تنظیمات برنامه قابل خاموش کردن‌اند و مجوز جدا لازم نیست.
  */
 @Composable
-private fun rememberButtonHaptic(): (Boolean) -> Unit {
-    val enabled = LocalHapticEnabled.current
+private fun rememberButtonHaptic(
+    kind: KeySound = KeySound.DEFAULT,
+    rateOffset: Float = 0f
+): (Boolean) -> Unit {
+    val hapticEnabled = LocalHapticEnabled.current
+    val soundEnabled = LocalSoundEnabled.current
     val haptic = LocalHapticFeedback.current
+    val context = LocalContext.current
     return { strong ->
-        if (enabled) {
+        if (soundEnabled) ButtonSound.play(context, kind, rateOffset)
+        if (hapticEnabled) {
             haptic.performHapticFeedback(
                 if (strong) HapticFeedbackType.LongPress
                 else HapticFeedbackType.TextHandleMove
@@ -292,6 +389,7 @@ private object Store {
     private const val KEY_SCAN_MODE = "scan_mode_quick"
     private const val KEY_BIG_UI = "big_ui"
     private const val KEY_HAPTIC = "button_haptic"
+    private const val KEY_SOUND = "button_sound"
 
     fun loadGuideSeen(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -327,6 +425,15 @@ private object Store {
     fun saveHaptic(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_HAPTIC, enabled).apply()
+    }
+
+    fun loadSound(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_SOUND, true)
+
+    fun saveSound(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_SOUND, enabled).apply()
     }
 
     /** پشتیبان تاریخچه و علاقه‌مندی‌ها در یک فایل متنی ساده. */
@@ -505,6 +612,8 @@ class MainActivity : ComponentActivity() {
             var themeMode by remember { mutableIntStateOf(Store.loadThemeMode(this)) }
             var bigUi by remember { mutableStateOf(Store.loadBigUi(this)) }
             var hapticEnabled by remember { mutableStateOf(Store.loadHaptic(this)) }
+            var soundEnabled by remember { mutableStateOf(Store.loadSound(this)) }
+            LaunchedEffect(Unit) { ButtonSound.preload(this@MainActivity) }
             val dark = when (themeMode) {
                 1 -> false
                 2 -> true
@@ -537,6 +646,7 @@ class MainActivity : ComponentActivity() {
                     LocalPalette provides palette,
                     LocalBigUi provides bigUi,
                     LocalHapticEnabled provides hapticEnabled,
+                    LocalSoundEnabled provides soundEnabled,
                     LocalDensity provides if (bigUi) {
                         Density(baseDensity.density, baseDensity.fontScale * 1.2f)
                     } else {
@@ -558,6 +668,11 @@ class MainActivity : ComponentActivity() {
                         onHapticChange = { enabled ->
                             hapticEnabled = enabled
                             Store.saveHaptic(this, enabled)
+                        },
+                        soundEnabled = soundEnabled,
+                        onSoundChange = { enabled ->
+                            soundEnabled = enabled
+                            Store.saveSound(this, enabled)
                         }
                     )
                 }
@@ -634,9 +749,17 @@ private fun TactileButton(
     pressDepth: Dp = 4.dp,
     enabled: Boolean = true,
     loading: Boolean = false,
-    strongHaptic: Boolean = false
+    strongHaptic: Boolean = false,
+    soundKind: KeySound = KeySound.DEFAULT,
+    soundRateOffset: Float = 0f
 ) {
-    val buttonHaptic = rememberButtonHaptic()
+    val effectiveKind = when {
+        soundKind != KeySound.DEFAULT -> soundKind
+        strongHaptic -> KeySound.MAIN
+        height <= 44.dp -> KeySound.CHIP
+        else -> KeySound.DEFAULT
+    }
+    val buttonHaptic = rememberButtonHaptic(effectiveKind, soundRateOffset)
     val bigUi = LocalBigUi.current
     val effectiveHeight = if (bigUi) height + 10.dp else height
     val interactionSource = remember { MutableInteractionSource() }
@@ -714,9 +837,10 @@ private fun IconTriggerButton(
     modifier: Modifier = Modifier,
     badgeCount: Int = 0,
     enabled: Boolean = true,
+    soundRateOffset: Float = 0f,
     icon: @Composable (Color) -> Unit
 ) {
-    val buttonHaptic = rememberButtonHaptic()
+    val buttonHaptic = rememberButtonHaptic(KeySound.TRIGGER, soundRateOffset)
     val bigUi = LocalBigUi.current
     val context = LocalContext.current
     val side = if (bigUi) 62.dp else 52.dp
@@ -982,12 +1106,13 @@ private fun ResolverRow(
     onQualityClick: ((ResolverResult) -> Unit)? = null
 ) {
     val palette = LocalPalette.current
-    val buttonHaptic = rememberButtonHaptic()
+    val copyHaptic = rememberButtonHaptic(KeySound.COPY)
+    val chipHaptic = rememberButtonHaptic(KeySound.CHIP)
     PanelCard(
         modifier = Modifier.fillMaxWidth()
             .then(
                 if (onClick != null) Modifier.clickable {
-                    buttonHaptic(false)
+                    copyHaptic(false)
                     onClick()
                 } else Modifier
             )
@@ -1004,7 +1129,7 @@ private fun ResolverRow(
                         .size(34.dp)
                         .clip(RoundedCornerShape(999.dp))
                         .clickable {
-                            buttonHaptic(false)
+                            chipHaptic(false)
                             onToggleFavorite(result)
                         },
                     contentAlignment = Alignment.Center
@@ -1053,7 +1178,7 @@ private fun ResolverRow(
                     .then(
                         if (onQualityClick != null && !result.pending) {
                             Modifier.clickable {
-                                buttonHaptic(false)
+                                chipHaptic(false)
                                 onQualityClick(result)
                             }
                         } else {
@@ -1169,7 +1294,9 @@ private fun DnsHunterApp(
     bigUi: Boolean,
     onBigUiChange: (Boolean) -> Unit,
     hapticEnabled: Boolean,
-    onHapticChange: (Boolean) -> Unit
+    onHapticChange: (Boolean) -> Unit,
+    soundEnabled: Boolean,
+    onSoundChange: (Boolean) -> Unit
 ) {
     val buttonHaptic = rememberButtonHaptic()
     val context = LocalContext.current
@@ -1765,6 +1892,8 @@ private fun DnsHunterApp(
                     onBigUiChange = onBigUiChange,
                     hapticEnabled = hapticEnabled,
                     onHapticChange = onHapticChange,
+                    soundEnabled = soundEnabled,
+                    onSoundChange = onSoundChange,
                     onBackupExport = {
                         pendingBackup = Store.exportBackup(context)
                         backupExportLauncher.launch("dnshunter-backup.json")
@@ -1803,6 +1932,8 @@ private fun DnsHunterApp(
                         lip = if (active) PrimaryLip else palette.softBorder,
                         textColor = if (active) Color.White else palette.softText,
                         onClick = { tab = index },
+                        soundKind = KeySound.TAB,
+                        soundRateOffset = index * 0.05f,
                         modifier = Modifier.weight(1f),
                         height = 46.dp,
                         radius = 12.dp,
@@ -2666,6 +2797,7 @@ private fun ResultsScreen(
         ) {
             TactileButton(
                 text = "کپی ${fa(minOf(10, filtered.size))} بهترین",
+                soundKind = KeySound.COPY,
                 background = SuccessBg,
                 lip = SuccessLip,
                 onClick = {
@@ -2699,6 +2831,7 @@ private fun ResultsScreen(
             ) { color -> FilterSlidersIcon(color) }
             IconTriggerButton(
                 description = "گزینه‌ها",
+                soundRateOffset = 0.07f,
                 background = if (toolsOpen) Gold else NavyDeep,
                 lip = WarningLip,
                 iconColor = if (toolsOpen) NavyDeep else Gold,
@@ -2848,6 +2981,7 @@ private fun ResultsScreen(
             ) {
                 TactileButton(
                     text = "بهترین انتخاب برای من (۱ تا)",
+                    soundKind = KeySound.COPY,
                     background = PrimaryBg,
                     lip = PrimaryLip,
                     onClick = {
@@ -2872,6 +3006,7 @@ private fun ResultsScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     TactileButton(
                         text = "کپی همه (${fa(filtered.size)})",
+                    soundKind = KeySound.COPY,
                         background = palette.softBg,
                         lip = palette.softBorder,
                         textColor = palette.softText,
@@ -3227,10 +3362,13 @@ private fun SettingsScreen(
     onBigUiChange: (Boolean) -> Unit,
     hapticEnabled: Boolean,
     onHapticChange: (Boolean) -> Unit,
+    soundEnabled: Boolean,
+    onSoundChange: (Boolean) -> Unit,
     onBackupExport: () -> Unit,
     onBackupImport: () -> Unit
 ) {
     val palette = LocalPalette.current
+    val context = LocalContext.current
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Text("تنظیمات", fontSize = 15.sp, fontWeight = FontWeight.Black, color = palette.ink)
         Spacer(modifier = Modifier.height(8.dp))
@@ -3307,8 +3445,27 @@ private fun SettingsScreen(
                     shadowDepth = 3.dp, pressDepth = 2.dp
                 )
                 Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(6.dp))
+                TactileButton(
+                    text = if (soundEnabled) "صدای دکمه‌ها: روشن" else "صدای دکمه‌ها: خاموش",
+                    background = if (soundEnabled) PrimaryBg else palette.softBg,
+                    lip = if (soundEnabled) PrimaryLip else palette.softBorder,
+                    textColor = if (soundEnabled) Color.White else palette.softText,
+                    onClick = {
+                        // روشن که شد یک صدای نمونه پخش شود تا معلوم باشد.
+                        if (!soundEnabled) {
+                            ButtonSound.preload(context)
+                            ButtonSound.play(context)
+                        }
+                        onSoundChange(!soundEnabled)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    height = 44.dp, radius = 12.dp, fontSize = 13f,
+                    shadowDepth = 3.dp, pressDepth = 2.dp
+                )
+                Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    "لرزش خیلی خفیف موقع زدن دکمه‌هاست؛ صدا ندارد.",
+                    "لرزش و صدای نرم کلید مکانیکی موقع زدن دکمه‌هاست؛ در حالت بی‌صدای گوشی صدا پخش نمی‌شود.",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = palette.muted
