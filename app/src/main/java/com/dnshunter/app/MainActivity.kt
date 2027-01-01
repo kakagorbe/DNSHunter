@@ -1415,6 +1415,7 @@ private fun TriggerSection(
     initiallyOpen: Boolean = false,
     open: Boolean? = null,
     onOpenChange: ((Boolean) -> Unit)? = null,
+    modifier: Modifier = Modifier.fillMaxWidth(),
     content: @Composable () -> Unit
 ) {
     val palette = LocalPalette.current
@@ -1431,9 +1432,14 @@ private fun TriggerSection(
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val shape = RoundedCornerShape(18.dp)
-    val cardHeight = when { compactHeight -> 54.dp; bigUi -> 82.dp; else -> 70.dp }
+    val cardHeight = when {
+        compactHeight && bigUi -> 56.dp
+        compactHeight -> 50.dp
+        bigUi -> 82.dp
+        else -> 70.dp
+    }
     val lip = if (isOpen) PrimaryLip else palette.softBorder
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = modifier) {
         Box(modifier = Modifier.fillMaxWidth().height(cardHeight + 5.dp)) {
             Box(
                 modifier = Modifier
@@ -1470,13 +1476,16 @@ private fun TriggerSection(
                         buttonHaptic(false)
                         toggle()
                     }
-                    .padding(horizontal = 12.dp, vertical = if (compactHeight) 6.dp else 10.dp),
+                    .padding(
+                        horizontal = if (compactHeight) 10.dp else 12.dp,
+                        vertical = if (compactHeight) 4.dp else 10.dp
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(if (compactHeight) 8.dp else 10.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(when { compactHeight -> 38.dp; bigUi -> 50.dp; else -> 46.dp })
+                        .size(when { compactHeight -> 34.dp; bigUi -> 50.dp; else -> 46.dp })
                         .background(if (isOpen) Gold else Navy, RoundedCornerShape(15.dp))
                         .border(1.5.dp, if (isOpen) Color.White.copy(alpha = 0.55f) else Gold.copy(alpha = 0.65f), RoundedCornerShape(15.dp)),
                     contentAlignment = Alignment.Center
@@ -1490,17 +1499,29 @@ private fun TriggerSection(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         title,
-                        fontSize = if (bigUi) 16.sp else 15.sp,
+                        fontSize = when {
+                            compactHeight && bigUi -> 15.sp
+                            compactHeight -> 14.sp
+                            bigUi -> 16.sp
+                            else -> 15.sp
+                        },
+                        lineHeight = if (compactHeight) 17.sp else 20.sp,
                         fontWeight = FontWeight.Black,
                         color = if (isOpen) Color.White else palette.ink,
                         maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                     )
                     if (subtitle.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(3.dp))
+                        Spacer(modifier = Modifier.height(if (compactHeight) 1.dp else 3.dp))
                         Text(
                             subtitle,
-                            fontSize = if (bigUi) 12.5.sp else 11.5.sp,
+                            fontSize = when {
+                                compactHeight && bigUi -> 11.5.sp
+                                compactHeight -> 11.sp
+                                bigUi -> 12.5.sp
+                                else -> 11.5.sp
+                            },
+                            lineHeight = if (compactHeight) 14.sp else 16.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (isOpen) Color.White.copy(alpha = 0.82f) else palette.muted,
                             maxLines = if (compactHeight) 1 else 2,
@@ -1510,7 +1531,7 @@ private fun TriggerSection(
                 }
                 Box(
                     modifier = Modifier
-                        .size(if (compactHeight) 28.dp else 34.dp)
+                        .size(if (compactHeight) 26.dp else 34.dp)
                         .background(
                             if (isOpen) Gold else palette.softBg,
                             CircleShape
@@ -1809,12 +1830,19 @@ private fun TipsCard(
     onOpenChange: ((Boolean) -> Unit)? = null
 ) {
     val palette = LocalPalette.current
+    val compactHeight = LocalCompactHeight.current
     TriggerSection(
         title = "راهنمای سریع",
         subtitle = "نکته‌های همین صفحه، کوتاه و ساده",
         icon = "tips",
         open = open,
-        onOpenChange = onOpenChange
+        onOpenChange = onOpenChange,
+        // در حالت افقی تمام عرض کشیده نشود؛ جمع‌وجور کنار صفحه بماند.
+        modifier = if (compactHeight) {
+            Modifier.widthIn(max = 440.dp).fillMaxWidth()
+        } else {
+            Modifier.fillMaxWidth()
+        }
     ) {
         PanelCard(modifier = Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -1837,11 +1865,12 @@ private fun TipsCard(
 @Composable
 private fun GuideIconButton(sectionTitle: String, tips: List<String>) {
     val palette = LocalPalette.current
+    val compactHeight = LocalCompactHeight.current
     val haptic = rememberButtonHaptic(KeySound.CHIP)
     var show by remember { mutableStateOf(false) }
     Box(
         modifier = Modifier
-            .size(40.dp)
+            .size(if (compactHeight) 36.dp else 40.dp)
             .semantics {
                 role = Role.Button
                 contentDescription = "راهنمای سریع $sectionTitle"
@@ -1851,7 +1880,7 @@ private fun GuideIconButton(sectionTitle: String, tips: List<String>) {
     ) {
         Box(
             modifier = Modifier
-                .size(32.dp)
+                .size(if (compactHeight) 29.dp else 32.dp)
                 .shadow(3.dp, CircleShape)
                 .clip(CircleShape)
                 .background(
@@ -1862,7 +1891,13 @@ private fun GuideIconButton(sectionTitle: String, tips: List<String>) {
                 .border(1.5.dp, Gold, CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            Text("؟", fontSize = 17.sp, fontWeight = FontWeight.Black, color = Gold)
+            Text(
+                "؟",
+                fontSize = if (compactHeight) 15.sp else 17.sp,
+                lineHeight = if (compactHeight) 17.sp else 19.sp,
+                fontWeight = FontWeight.Black,
+                color = Gold
+            )
         }
     }
     if (show) {
@@ -1879,7 +1914,10 @@ private fun GuideIconButton(sectionTitle: String, tips: List<String>) {
                         )
                     )
                     .border(1.5.dp, Gold.copy(alpha = 0.85f), RoundedCornerShape(22.dp))
-                    .padding(horizontal = 15.dp, vertical = 13.dp)
+                    .padding(
+                        horizontal = if (compactHeight) 13.dp else 15.dp,
+                        vertical = if (compactHeight) 10.dp else 13.dp
+                    )
             ) {
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1947,7 +1985,7 @@ private fun GuideIconButton(sectionTitle: String, tips: List<String>) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Column(
                         modifier = Modifier
-                            .heightIn(max = 330.dp)
+                            .heightIn(max = if (compactHeight) 190.dp else 330.dp)
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
