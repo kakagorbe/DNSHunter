@@ -65,6 +65,16 @@ class ScanService : Service() {
         }
         if (intent?.action == ACTION_FINISH) {
             if (onFinishRequested == null) { stopSelfSafely(); return START_NOT_STICKY }
+            // همان لحظه روی اعلان معلوم شود پایان زده شده؛ دکمه پایان
+            // می‌ماند تا اگر مرحله ۲ شروع شد، زدن دوباره‌اش تست عمیق
+            // را هم فوری رد کند و مستقیم نتیجه بیاید.
+            lastText = "پایان فوری — نتیجه‌ها آماده می‌شوند…"
+            if (notificationShown && !appForeground) {
+                try {
+                    val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    manager.notify(NOTIFICATION_ID, buildNotification(this, lastPercent, lastText))
+                } catch (_: Exception) {}
+            }
             // پایان زودهنگام: سرویس نمی‌خوابد؛ اسکن پیدا‌شده‌ها را
             // نهایی می‌کند و خودش در پایان سرویس را متوقف می‌کند.
             try {
@@ -77,6 +87,7 @@ class ScanService : Service() {
         if (intent?.action == ACTION_STOP) {
             val callback = onStopRequested
             onStopRequested = null
+            onFinishRequested = null
             // اول اسکن واقعاً متوقف شود، بعد سرویس بخوابد.
             try {
                 callback?.invoke()
@@ -364,10 +375,15 @@ class ScanService : Service() {
             // متن پیشرفت را ریز و چسبیده کنار عنوان می‌گذارد و ترتیب
             // راست‌به‌چپش را به هم می‌ریزد. اینجا عنوان در خط خودش است،
             // متن زیر آن، نوار پیشرفت طلایی و دکمه توقف هم‌تراز با متن.
+            // حالت بسته هم هر دو دکمه را دارد؛ کاربر نباید برای توقف
+            // یا پایان اول اعلان را باز کند.
             val compact = notificationViews(
                 context, R.layout.notification_scan_compact,
                 title = "اسکن ریزالورها", text = text,
-                percent = safePercent, actionLabel = null, action = null
+                percent = safePercent,
+                actionLabel = "توقف", action = stopPending,
+                secondActionLabel = if (onFinishRequested != null) "پایان" else null,
+                secondAction = if (onFinishRequested != null) finishPending else null
             )
             val full = notificationViews(
                 context, R.layout.notification_scan,
@@ -430,7 +446,7 @@ class ScanService : Service() {
                 views.setViewVisibility(R.id.notification_progress, View.VISIBLE)
                 views.setProgressBar(
                     R.id.notification_progress, 100,
-                    percent.coerceIn(0, 100), percent == 0
+                    percent.coerceIn(0, 100), false
                 )
             } else {
                 views.setViewVisibility(R.id.notification_progress, View.GONE)
@@ -439,10 +455,12 @@ class ScanService : Service() {
                 views.setViewVisibility(R.id.notification_action_row, View.VISIBLE)
                 views.setTextViewText(R.id.notification_action, actionLabel)
                 views.setOnClickPendingIntent(R.id.notification_action, action)
-            } else if (layoutId == R.layout.notification_scan) {
+            } else {
                 views.setViewVisibility(R.id.notification_action_row, View.GONE)
             }
-            if (layoutId == R.layout.notification_scan) {
+            if (layoutId == R.layout.notification_scan ||
+                layoutId == R.layout.notification_scan_compact
+            ) {
                 if (secondActionLabel != null && secondAction != null) {
                     views.setViewVisibility(R.id.notification_finish_action, View.VISIBLE)
                     views.setTextViewText(R.id.notification_finish_action, secondActionLabel)
