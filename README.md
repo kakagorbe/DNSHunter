@@ -10,7 +10,7 @@
 نه VPN است، نه کانفیگ می‌سازد، نه اکانت می‌خواهد. اسکن می‌کنی، بهترین‌ها را
 کپی می‌کنی و در SlipNet یا NetMod یا WhiteDNS می‌گذاری.
 
-![Version](https://img.shields.io/badge/version-2.0-FFD166?style=for-the-badge)
+![Version](https://img.shields.io/badge/version-1.0-FFD166?style=for-the-badge)
 ![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.0-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-UI-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white)
@@ -160,6 +160,6 @@ gradle assembleDebug
 
 <div align="center">
 
-**DNS Hunter** · نسخه ۲٫۰ · ساخته‌شده توسط **Aminnoo Mehraban** با ❤️ برای اینترنت آزاد
+**DNS Hunter** · نسخه ۱٫۰ · ساخته‌شده توسط **Aminnoo Mehraban** با ❤️ برای اینترنت آزاد
 
 </div>
