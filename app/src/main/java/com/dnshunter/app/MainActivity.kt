@@ -2190,26 +2190,10 @@ private fun DnsHunterApp(
     fun finishScan() {
         if (!scanning) return
         if (finishing && scanStage == 1) return
+        // بدون پیام انتظار: سوکت‌های در حال انجام همان لحظه بسته می‌شوند
+        // و فقط نتیجه‌های آماده به صفحه نتیجه می‌روند.
         finishAtStage.set(scanStage)
         finishing = true
-        ScanService.updateProgress(
-            context.applicationContext,
-            if (total > 0) checked * 100 / total else 0,
-            if (scanStage == 1) {
-                "در حال پایان دادن — سالم‌های پیدا‌شده تست می‌شوند"
-            } else {
-                "در حال پایان دادن — نتیجه‌های آماده نهایی می‌شوند"
-            }
-        )
-        Toast.makeText(
-            context,
-            if (scanStage == 1) {
-                "باشه؛ بقیه لیست رد می‌شود و همین پیدا‌شده‌ها به نتیجه می‌روند"
-            } else {
-                "باشه؛ همین نتیجه‌های آماده نهایی می‌شوند"
-            },
-            Toast.LENGTH_SHORT
-        ).show()
     }
 
     fun startScan(onlyIps: List<String>? = null, resume: Boolean = false, finishImmediately: Boolean = false) {
@@ -3301,7 +3285,7 @@ private fun ScanScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         TactileButton(
                             text = when {
-                                finishing && scanStage == 1 -> "در حال پایان دادن…"
+                                finishing && scanStage == 1 -> "تست پیدا‌شده‌ها…"
                                 finishing -> "پایان فوری و دیدن نتیجه‌ها"
                                 else -> "پایان و دیدن نتیجه‌ها"
                             },
@@ -3772,7 +3756,7 @@ private fun ResultsScreen(
             Spacer(modifier = Modifier.height(8.dp))
             TactileButton(
                 text = when {
-                    finishing && scanStage == 1 -> "در حال پایان دادن…"
+                    finishing && scanStage == 1 -> "تست پیدا‌شده‌ها…"
                     finishing -> "پایان فوری و دیدن نتیجه‌ها"
                     else -> "همین‌ها کافی است؛ پایان و دیدن نتیجه‌ها"
                 },

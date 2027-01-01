@@ -11,13 +11,17 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.coroutineContext
 import kotlin.random.Random
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -401,14 +405,34 @@ object DnsScanner {
         // و اسکن واقعاً بایستد، نه اینکه تا تایم‌اوت ادامه پیدا کند.
         val activeSockets = ConcurrentHashMap.newKeySet<DatagramSocket>()
         val cancelled = AtomicBoolean(false)
-        val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { cause ->
-            if (cause == null) return@invokeOnCompletion
-            cancelled.set(true)
+        fun closeActiveSockets() {
             activeSockets.forEach { socket ->
                 try {
                     socket.close()
                 } catch (e: Exception) {
                     // سوکت قبلاً بسته شده است
+                }
+            }
+        }
+        val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { cause ->
+            if (cause == null) return@invokeOnCompletion
+            cancelled.set(true)
+            closeActiveSockets()
+        }
+        // پایان فوری نباید منتظر تایم‌اوت پرسش‌های در حال انجام بماند:
+        // به محض زدن پایان در هر مرحله، سوکت‌های همان مرحله بسته می‌شوند
+        // تا فقط نتیجه‌های کامل‌شده نهایی شوند و برنامه سریع به نتیجه برود.
+        val currentStage = AtomicInteger(1)
+        val finishWatcher = CoroutineScope(coroutineContext).launch {
+            var seenFinishStage = finishAtStage.get()
+            while (isActive) {
+                delay(20)
+                val nowFinishStage = finishAtStage.get()
+                if (nowFinishStage != seenFinishStage) {
+                    seenFinishStage = nowFinishStage
+                    if (nowFinishStage != 0 && nowFinishStage == currentStage.get()) {
+                        closeActiveSockets()
+                    }
                 }
             }
         }
@@ -466,6 +490,7 @@ object DnsScanner {
             val goodCount = AtomicInteger(0)
             val hijackedCount = AtomicInteger(0)
             val deepSemaphore = Semaphore(DEEP_CONCURRENCY)
+            currentStage.set(2)
             onProgress(2, 0, deepTotal, 0)
             val results = coroutineScope {
                 aliveScoped.map { (ip, ping) ->
@@ -503,9 +528,10 @@ object DnsScanner {
             return ScanOutcome(
                 results = sorted,
                 hijackedCount = hijackedCount.get(),
-                partial = skippedStageOne.get() > 0 || skippedStageTwo.get() > 0
+                partial = finishAtStage.get() != 0 || skippedStageOne.get() > 0 || skippedStageTwo.get() > 0
             )
         } finally {
+            finishWatcher.cancel()
             cancelHandle?.dispose()
         }
     }
@@ -513,9 +539,20 @@ object DnsScanner {
     /**
      * تست عمیق یک ریزالور سالم. خروجی null یعنی هایجک‌کننده است و حذف می‌شود.
      */
-    private fun retryQuery(ip:String,name:String,type:Int,edns:Int?,sockets:MutableSet<DatagramSocket>,cancelled:AtomicBoolean): DnsResponse? {
-        val first=query(ip,name,type,edns,DEEP_TIMEOUT_MS,sockets,cancelled)
-        return first ?: if(cancelled.get()) null else query(ip,name,type,edns,900,sockets,cancelled)
+    private fun retryQuery(
+        ip: String,
+        name: String,
+        type: Int,
+        edns: Int?,
+        sockets: MutableSet<DatagramSocket>,
+        cancelled: AtomicBoolean,
+        finishAtStage: AtomicInteger
+    ): DnsResponse? {
+        fun shouldStop() = cancelled.get() || finishAtStage.get() == 2
+        if (shouldStop()) return null
+        val first = query(ip, name, type, edns, DEEP_TIMEOUT_MS, sockets, cancelled)
+        // بعد از پایان فوری تلاش دوم نداریم؛ همان لحظه برمی‌گردیم.
+        return first ?: if (shouldStop()) null else query(ip, name, type, edns, 900, sockets, cancelled)
     }
 
     private fun deepTest(
@@ -531,7 +568,7 @@ object DnsScanner {
         // ۱) NXDOMAIN سالم: دامنه ناموجود باید NXDOMAIN بدهد، نه آی‌پی جعلی.
         val nx = retryQuery(
             ip, "nx-$nonce.$TEST_DOMAIN", TYPE_A, null,
-            activeSockets, cancelled
+            activeSockets, cancelled, finishAtStage
         )
         if (shouldStop()) return null
         val hijacked = nx != null && nx.rcode == RCODE_NOERROR && (nx.hasA || nx.hasCname)
@@ -541,7 +578,7 @@ object DnsScanner {
         // ۲) EDNS: جواب باید رکورد OPT با بافر بزرگ داشته باشد.
         val edns = retryQuery(
             ip, TEST_DOMAIN, TYPE_A, EDNS_SIZE,
-            activeSockets, cancelled
+            activeSockets, cancelled, finishAtStage
         )
         if (shouldStop()) return null
         val ednsOk = edns != null && edns.rcode == RCODE_NOERROR &&
@@ -551,7 +588,7 @@ object DnsScanner {
         val longLabel = (nonce + nonce + nonce + nonce).take(45)
         val longName = retryQuery(
             ip, "$longLabel.$longLabel.$TEST_DOMAIN", TYPE_A, null,
-            activeSockets, cancelled
+            activeSockets, cancelled, finishAtStage
         )
         if (shouldStop()) return null
         // قبول نام بلند یعنی جواب معتبر DNS برگردد (NXDOMAIN یا جواب عادی)،
@@ -562,7 +599,7 @@ object DnsScanner {
         // ۴) عبور TXT: برای تونل‌هایی که با رکورد TXT کار می‌کنند.
         val txt = retryQuery(
             ip, TEST_DOMAIN, TYPE_TXT, EDNS_SIZE,
-            activeSockets, cancelled
+            activeSockets, cancelled, finishAtStage
         )
         if (shouldStop()) return null
         val txtOk = txt != null && txt.rcode == RCODE_NOERROR && txt.hasTxt
