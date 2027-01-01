@@ -2541,6 +2541,11 @@ private fun DnsHunterApp(
         if (canResume) saveCheckpoint()
     }
 
+    // finishScan و startScan همدیگر را صدا می‌زنند؛ تابع محلی کاتلین
+    // قبل از تعریفش دیده نمی‌شود، پس ارجاع شروع اسکن در این متغیر
+    // نگه داشته و درست بعد از تعریف startScan پر می‌شود.
+    var startScanRef: (List<String>?, Boolean, Boolean) -> Unit = { _, _, _ -> }
+
     /**
      * پایان زودهنگام: برخلاف توقف که برای ادامه نگه می‌دارد، بقیه اسکن
      * رد می‌شود و فقط پیدا‌شده‌های تا اینجا به نتیجه می‌روند. در مرحله ۱
@@ -2558,7 +2563,7 @@ private fun DnsHunterApp(
             ScanRuntime.networkWaitJob = null
             scanning = false
             infoMessage = null
-            startScan(resumeOnlyIps, resume = true, finishImmediately = true)
+            startScanRef(resumeOnlyIps, true, true)
             return
         }
         // بدون پیام انتظار: سوکت‌های در حال انجام همان لحظه بسته می‌شوند
@@ -2812,6 +2817,11 @@ private fun DnsHunterApp(
                 }
             }
         }
+    }
+
+    // ارجاع شروع اسکن برای finishScan؛ هر ترکیب‌بندی دوباره پر می‌شود.
+    startScanRef = { onlyIps, resume, finishImmediately ->
+        startScan(onlyIps, resume = resume, finishImmediately = finishImmediately)
     }
 
     fun quickRetest(source: List<ResolverResult>) {
