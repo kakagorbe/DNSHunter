@@ -7,6 +7,11 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- اعلان پایان اسکن -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- زنده ماندن اسکن وقتی کاربر وسط اسکن به برنامه دیگری می‌رود -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- ادامه اسکن با صفحه خاموش؛ فقط هنگام اسکن و با سقف زمانی -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application
         android:allowBackup="true"
@@ -26,6 +31,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- نگه‌دارنده اسکن در پس‌زمینه با اعلان پیشرفت و دکمه توقف -->
+        <service
+            android:name=".ScanService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
     </application>
 

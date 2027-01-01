@@ -113,6 +113,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
@@ -126,6 +128,13 @@ private val Navy = Color(0xFF2B2A6B)
 private val NavyLight = Color(0xFF5A4FCF)
 private val Gold = Color(0xFFFFD166)
 private const val CreatorName = "Aminnoo Mehraban"
+
+/**
+ * اسکوپ اسکن به عمر برنامه وصل است، نه به صفحه؛ تا رفتن به برنامه
+ * دیگر یا ساخته‌شدن دوباره صفحه وسط اسکن، اسکن را قطع نکند.
+ * زنده ماندن خود برنامه در پس‌زمینه با ScanService است.
+ */
+private val scanScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 private val SuccessBg = Color(0xFF22C55E)
 private val SuccessLip = Color(0xFF15803D)
 private val PrimaryBg = Color(0xFF4F46E5)
@@ -442,8 +451,16 @@ private object Store {
 }
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        /** زدن روی اعلان پایان اسکن، صفحه نتیجه را باز می‌کند. */
+        var openResultsRequest by mutableIntStateOf(0)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent?.getBooleanExtra("open_results", false) == true) {
+            openResultsRequest++
+        }
         setContent {
             // حالت تم: ۰ خودکار، ۱ روشن، ۲ تیره
             var themeMode by remember { mutableIntStateOf(Store.loadThemeMode(this)) }
@@ -499,6 +516,14 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra("open_results", false)) {
+            openResultsRequest++
         }
     }
 }
@@ -847,12 +872,16 @@ private fun TipsCard() {
                 "• بهترین‌ها را کپی کن و در SlipNet یا WhiteDNS بگذار.",
                 fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.muted
             )
+            Text(
+                "• وسط اسکن می‌توانی بروی برنامه دیگر؛ اسکن ادامه دارد و پیشرفت را در اعلان می‌بینی.",
+                fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.muted
+            )
         }
     }
 }
 
 /** اعلان پایان اسکن؛ زدن روی آن برنامه را باز می‌کند. */
-private fun notifyScanFinished(context: Context, healthyCount: Int) {
+private fun notifyScanFinished(context: Context, results: List<ResolverResult>) {
     try {
         val manager =
             context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -865,15 +894,24 @@ private fun notifyScanFinished(context: Context, healthyCount: Int) {
         }
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra("open_results", true)
         }
         val pending = PendingIntent.getActivity(
             context, 0, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val best = results.firstOrNull()
+        val text = if (best == null) {
+            "ریزالور سالمی پیدا نشد؛ شبکه یا VPN را بررسی کن و دوباره اسکن بزن."
+        } else {
+            "${fa(results.size)} ریزالور سالم پیدا شد • بهترین: ${best.ip} " +
+                "(پینگ ${fa(best.pingMs)} میلی‌ثانیه، امتیاز ${fa(best.score)})"
+        }
         val notification = android.app.Notification.Builder(context, "scan_done")
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("اسکن تمام شد")
-            .setContentText("${fa(healthyCount)} ریزالور سالم پیدا شد؛ برای دیدن نتیجه بزن.")
+            .setContentTitle("اسکن تمام شد ✅")
+            .setContentText(text)
+            .setStyle(android.app.Notification.BigTextStyle().bigText(text))
             .setContentIntent(pending)
             .setAutoCancel(true)
             .build()
@@ -911,6 +949,7 @@ private fun DnsHunterApp(
     var listUpdatedAt by remember { mutableStateOf(Store.loadListUpdatedAt(context)) }
     var updatingList by remember { mutableStateOf(false) }
     var retesting by remember { mutableStateOf(false) }
+    var retestJob by remember { mutableStateOf<Job?>(null) }
     var showGuide by remember { mutableStateOf(!Store.loadGuideSeen(context)) }
     var showSplash by remember { mutableStateOf(true) }
     LaunchedEffect(Unit) {
@@ -1059,6 +1098,17 @@ private fun DnsHunterApp(
         networkLabel = detectNetwork(context)
     }
 
+    LaunchedEffect(MainActivity.openResultsRequest) {
+        if (MainActivity.openResultsRequest > 0) {
+            // اگر صفحه از نو ساخته شده باشد، آخرین اسکن تاریخچه نشان داده می‌شود.
+            if (results.isEmpty()) {
+                history = Store.loadHistory(context)
+                viewingRecord = history.firstOrNull()
+            }
+            tab = 1
+        }
+    }
+
     fun copyText(text: String, message: String) {
         clipboard.setText(AnnotatedString(text))
         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
@@ -1069,6 +1119,7 @@ private fun DnsHunterApp(
         scanJob?.cancel()
         scanJob = null
         scanning = false
+        ScanService.stop(context)
         // ادامه از همان‌جا ممکن است؛ بررسی‌شده‌ها و سالم‌ها نگه داشته می‌شوند.
         canResume = synchronized(checkedLock) { checkedIps.isNotEmpty() }
     }
@@ -1084,6 +1135,9 @@ private fun DnsHunterApp(
             return
         }
         ensureNotificationPermission()
+        // اسکن در پس‌زمینه هم زنده بماند؛ دکمه توقف اعلان همین stopScan را می‌زند.
+        ScanService.onStopRequested = { stopScan() }
+        ScanService.start(context, "در حال بررسی ریزالورها…")
         val scanNetwork = networkLabel
         val myGeneration = ++generation
         scanning = true
@@ -1110,7 +1164,7 @@ private fun DnsHunterApp(
             canResume = false
         }
         // انتشار دسته‌ای لیست زنده
-        val flushJob = scope.launch {
+        val flushJob = scanScope.launch {
             while (myGeneration == generation) {
                 delay(300)
                 if (liveDirty && myGeneration == generation) publishLive()
@@ -1128,16 +1182,27 @@ private fun DnsHunterApp(
                 }
             }
         }
-        scanJob = scope.launch {
+        var lastNotifiedPercent = -1
+        scanJob = scanScope.launch {
             try {
                 val outcome = DnsScanner.scan(
-                    context = context,
+                    context = context.applicationContext,
                     onProgress = { stage, doneCount, totalCount, healthy ->
                         if (myGeneration == generation) {
                             scanStage = stage
                             checked = doneCount
                             total = totalCount
                             healthyCount = healthy
+                            val percent =
+                                if (totalCount > 0) doneCount * 100 / totalCount else 0
+                            if (percent != lastNotifiedPercent) {
+                                lastNotifiedPercent = percent
+                                ScanService.updateProgress(
+                                    context.applicationContext, percent,
+                                    "مرحله ${fa(stage)} از ${fa(2)} • ${fa(percent)}٪ • " +
+                                        "${fa(healthy)} ریزالور سالم تا حالا"
+                                )
+                            }
                         }
                     },
                     onFound = { result ->
@@ -1179,8 +1244,8 @@ private fun DnsHunterApp(
                         results = outcome.results
                     )
                     history = (listOf(record) + history).take(30)
-                    Store.saveHistory(context, history)
-                    notifyScanFinished(context, outcome.results.size)
+                    Store.saveHistory(context.applicationContext, history)
+                    notifyScanFinished(context.applicationContext, outcome.results)
                     canResume = false
                     synchronized(checkedLock) { checkedIps.clear() }
                     tab = 1
@@ -1191,6 +1256,7 @@ private fun DnsHunterApp(
                 flushJob.cancel()
                 if (myGeneration == generation) {
                     scanning = false
+                    ScanService.stop(context.applicationContext)
                 }
             }
         }
@@ -1201,11 +1267,20 @@ private fun DnsHunterApp(
         if (top.isEmpty() || retesting || scanning) return
         ensureNotificationPermission()
         retesting = true
-        scope.launch {
+        ScanService.onStopRequested = { retestJob?.cancel() }
+        ScanService.start(context, "در حال تست دوباره بهترین‌ها…")
+        retestJob = scanScope.launch {
             try {
                 val outcome = DnsScanner.scan(
-                    context = context,
-                    onProgress = { _, _, _, _ -> },
+                    context = context.applicationContext,
+                    onProgress = { stage, doneCount, totalCount, healthy ->
+                        val percent =
+                            if (totalCount > 0) doneCount * 100 / totalCount else 0
+                        ScanService.updateProgress(
+                            context.applicationContext, percent,
+                            "تست دوباره • ${fa(percent)}٪ • ${fa(healthy)} سالم تا حالا"
+                        )
+                    },
                     onFound = { },
                     onlyIps = top.map { it.ip },
                     tunnelDomain = tunnelDomain.takeIf { DnsScanner.isValidDomain(it) }
@@ -1224,6 +1299,8 @@ private fun DnsHunterApp(
                 // لغو شد
             } finally {
                 retesting = false
+                retestJob = null
+                ScanService.stop(context.applicationContext)
             }
         }
     }
