@@ -801,38 +801,74 @@ private fun detectOperator(context: Context): String? {
         }
         val code = listOf(telephony.simOperator, telephony.networkOperator)
             .firstOrNull { !it.isNullOrBlank() }?.trim().orEmpty()
-        val byCode = when (code) {
-            "43211" -> "همراه اول"
-            "43235" -> "ایرانسل"
-            "43220", "43221" -> "رایتل"
-            "43208", "43250" -> "شاتل موبایل"
-            "43210" -> "سامانتل"
-            "43232" -> "تالیا"
-            "43214" -> "تله‌کیش"
-            "43240" -> "مبین‌نت"
-            "43212" -> "های‌وب"
-            "43202" -> "آذرتِل"
-            "43206" -> "آرین‌تل"
-            else -> null
-        }
-        if (byCode != null) return byCode
         val rawName = listOf(telephony.simOperatorName, telephony.networkOperatorName)
             .firstOrNull { !it.isNullOrBlank() }?.trim().orEmpty()
         val lower = rawName.lowercase(Locale.US)
-        when {
+        // اول اسم سیم‌کارت: بعضی کدها بین دو برند مشترک‌اند (مثل آپ‌تل/آذرتِل)
+        val byName = when {
             rawName.isBlank() -> null
             "irancell" in lower || "ایرانسل" in rawName -> "ایرانسل"
             "rightel" in lower || "رایتل" in rawName -> "رایتل"
-            "hamrah" in lower || "mci" in lower || "همراه اول" in rawName -> "همراه اول"
+            "aptel" in lower || "آپ‌تل" in rawName || "آپتل" in rawName -> "آپ‌تل"
+            "azartel" in lower || "آذرت" in rawName -> "آذرتِل"
             "shatel" in lower || "شاتل" in rawName -> "شاتل موبایل"
             "samantel" in lower || "سامانتل" in rawName -> "سامانتل"
             "taliya" in lower || "تالیا" in rawName -> "تالیا"
             "mobin" in lower || "مبین" in rawName -> "مبین‌نت"
             "hiweb" in lower || "avacell" in lower || "های‌وب" in rawName -> "های‌وب"
-            "kish" in lower || "کیش" in rawName -> "تله‌کیش"
-            rawName.all { it.isDigit() } -> null
-            rawName.length <= 18 -> rawName
+            "arian" in lower || "آرین" in rawName -> "آرین‌تل"
+            "lotus" in lower || "لوتوس" in rawName -> "لوتوس‌تل"
+            "zi-tel" in lower || "zitel" in lower || "زی‌تل" in rawName -> "زی‌تل"
+            "asiatech" in lower || "آسیاتک" in rawName -> "آسیاتک"
+            "espadan" in lower || "اسپادان" in rawName -> "اسپادان"
+            "iraphone" in lower || "ایرافون" in rawName -> "ایرافون"
+            "wenex" in lower || "farzanegan" in lower || "ونکس" in rawName -> "ونکس"
+            "respina" in lower || "رسپینا" in rawName -> "رسپینا"
+            "fanap" in lower || "فناپ" in rawName -> "فناپ‌تلکام"
+            "sabanet" in lower || "صبانِت" in rawName -> "صبانِت"
+            "pishgaman" in lower || "پیشگامان" in rawName -> "پیشگامان"
+            "koohe" in lower || "کوه نور" in rawName -> "کوه نور"
+            "telekish" in lower || "تله‌کیش" in rawName -> "تله‌کیش"
+            "kish" in lower || "کیش" in rawName -> "کیش‌سل پارس"
+            "hamrah" in lower || "mci" in lower || "همراه اول" in rawName -> "همراه اول"
             else -> null
+        }
+        if (byName != null) return byName
+        // همه کدهای MCC/MNC ایران (432)
+        val byCode = when (code) {
+            "43201" -> "کیش‌سل پارس"
+            "43202" -> "آپ‌تل"
+            "43203" -> "لوتوس‌تل"
+            "43204" -> "نوین‌همراه"
+            "43205" -> "همراه هوشمند"
+            "43206" -> "آرین‌تل"
+            "43207" -> "هوشمند امین"
+            "43208", "43250" -> "شاتل موبایل"
+            "43209", "43212", "43213", "43246" -> "های‌وب"
+            "43210" -> "سامانتل"
+            "43211" -> "همراه اول"
+            "43214" -> "تله‌کیش"
+            "43219" -> "اسپادان"
+            "43220", "43221" -> "رایتل"
+            "43232" -> "تالیا"
+            "43235" -> "ایرانسل"
+            "43240", "43244" -> "مبین‌نت"
+            "43245" -> "زی‌تل"
+            "43249" -> "مبنا"
+            "43251" -> "پیشگامان"
+            "43252" -> "آسیاتک"
+            "43270", "43299" -> "مخابرات"
+            "43271" -> "کوه نور"
+            "43290" -> "ایرافون"
+            "43293" -> "ونکس"
+            else -> null
+        }
+        if (byCode != null) return byCode
+        // اپراتور ناشناخته: اسم خام خودش، کوتاه و کوچک در چیپ
+        when {
+            rawName.isBlank() || rawName.all { it.isDigit() } -> null
+            rawName.length <= 18 -> rawName
+            else -> rawName.take(17).trimEnd() + "…"
         }
     } catch (e: Exception) {
         null
