@@ -5,7 +5,10 @@ import java.io.ByteArrayOutputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.net.SocketTimeoutException
+import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -61,6 +64,22 @@ data class ScanOutcome(
     /** کاربر زودتر پایان داده و فقط پیدا‌شده‌های تا همان لحظه آمده‌اند. */
     val partial: Boolean = false
 )
+
+/** وضعیت ساده شبکه قبل از اسکن؛ جزئیات تخصصی فقط داخل تریگر اختیاری می‌آید. */
+data class NetworkCheck(
+    val udp53Ok: Boolean,
+    val tcp53Ok: Boolean,
+    val currentDns: List<String>,
+    /** clean = هایجک دیده نشد، suspicious = جواب جعلی، unknown = معلوم نشد. */
+    val hijackState: String,
+    val pingMs: Long = -1
+)
+
+/** یک DNS معروف برای تست سریع جدا از اسکن کامل. */
+data class FamousDns(val name: String, val ip: String, val result: ResolverResult?)
+
+/** جواب واقعی یک ریزالور برای بخش تخصصی اختیاری نتیجه. */
+data class ResolverAnswerDetail(val lines: List<String>)
 
 /**
  * اسکن دومرحله‌ای:
@@ -188,6 +207,65 @@ object DnsScanner {
     const val MAX_IMPORTED = 50000
 
     /**
+     * کد کوتاه پیامکی لیست ریزالورها برای اینترنت ملی و وقتی فقط پیامک
+     * کار می‌کند. قالب خودمان است: DH1:<تعداد>:<base64url آی‌پی‌ها+CRC>.
+     * هر آی‌پی چهار بایت است؛ ۱۰ تای بهترین در یک پیامک جا می‌شود و
+     * گیرنده همان کد را در «وارد کردن» می‌چسباند. ایده از Network Checker
+     * است، بدون کپی کد (آن پروژه GPL است).
+     */
+    fun encodeSmsList(ips: List<String>): String {
+        val clean = ips.filter { isValidIpv4(it) && !isPrivateOrReserved(ipToLong(it) ?: 0L) }
+            .distinct().take(100)
+        if (clean.isEmpty()) return ""
+        val bytes = ByteArray(clean.size * 4 + 2)
+        clean.forEachIndexed { index, ip ->
+            val value = ipToLong(ip) ?: 0L
+            for (shiftIndex in 0..3) {
+                bytes[index * 4 + shiftIndex] = ((value shr (24 - shiftIndex * 8)) and 0xFF).toByte()
+            }
+        }
+        val crc = crc16(bytes, clean.size * 4)
+        bytes[clean.size * 4] = ((crc shr 8) and 0xFF).toByte()
+        bytes[clean.size * 4 + 1] = (crc and 0xFF).toByte()
+        val encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+        return "DH1:${clean.size}:$encoded"
+    }
+
+    fun decodeSmsList(text: String): List<String> {
+        val match = Regex("""DH1:(\d{1,3}):([A-Za-z0-9_-]+)""").find(text) ?: return emptyList()
+        val count = match.groupValues[1].toIntOrNull() ?: return emptyList()
+        if (count !in 1..100) return emptyList()
+        return try {
+            val bytes = Base64.getUrlDecoder().decode(match.groupValues[2])
+            if (bytes.size != count * 4 + 2) return emptyList()
+            val expectedCrc = ((bytes[count * 4].toInt() and 0xFF) shl 8) or
+                (bytes[count * 4 + 1].toInt() and 0xFF)
+            if (crc16(bytes, count * 4) != expectedCrc) return emptyList()
+            (0 until count).map { index ->
+                var value = 0L
+                for (offset in 0..3) {
+                    value = (value shl 8) or (bytes[index * 4 + offset].toLong() and 0xFF)
+                }
+                longToIp(value)
+            }.filter { !isPrivateOrReserved(ipToLong(it) ?: 0L) }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun crc16(bytes: ByteArray, length: Int): Int {
+        var crc = 0xFFFF
+        for (index in 0 until length) {
+            crc = crc xor ((bytes[index].toInt() and 0xFF) shl 8)
+            repeat(8) {
+                crc = if (crc and 0x8000 != 0) ((crc shl 1) xor 0x1021) and 0xFFFF
+                else (crc shl 1) and 0xFFFF
+            }
+        }
+        return crc
+    }
+
+    /**
      * لیست واردشده را از هر قالبی می‌خواند: آی‌پی تکی، رنج CIDR مثل
      * 185.51.200.0/24، رنج خط تیره 1.2.3.1-1.2.3.50 یا کوتاه 1.2.3.1-50،
      * آی‌پی:53، جداکننده کاما/نقطه‌ویرگول/فاصله/خط، کامنت # و //،
@@ -244,6 +322,9 @@ object DnsScanner {
                 v++
             }
         }
+
+        // کد پیامکی DNS Hunter هم مثل لیست عادی وارد می‌شود.
+        decodeSmsList(text).forEach { ip -> ipToLong(ip)?.let { addOne(it) } }
 
         for (m in token.findAll(text)) {
             val g = m.groupValues
@@ -355,6 +436,154 @@ object DnsScanner {
                 (part.toIntOrNull() ?: 256) in 0..255
         }
     }
+
+    /**
+     * بررسی ساده قبل از اسکن، با ایده از Network Checker و کد خودمان:
+     * UDP و TCP پورت ۵۳، DNS فعلی گوشی و نشانه هایجک. خروجی برای کاربر
+     * ساده یک‌خطی است؛ عدد و جزئیاتش در تریگر تخصصی اختیاری نشان داده می‌شود.
+     */
+    suspend fun checkNetwork(currentDns: List<String>): NetworkCheck = coroutineScope {
+        val sockets = ConcurrentHashMap.newKeySet<DatagramSocket>()
+        val cancelled = AtomicBoolean(false)
+        val nonce = Random.nextInt(1_000_000_000).toString(36)
+        val udpDeferred = listOf("1.1.1.1", "8.8.8.8").map { ip ->
+            async(Dispatchers.IO) {
+                query(ip, TEST_DOMAIN, TYPE_A, EDNS_SIZE, 1800, sockets, cancelled)
+                    ?.takeIf { it.rcode == RCODE_NOERROR && it.hasA && !it.truncated }
+            }
+        }
+        val tcpDeferred = async(Dispatchers.IO) {
+            tcpDnsWorks("8.8.8.8") || tcpDnsWorks("1.1.1.1")
+        }
+        val hijackTarget = currentDns.firstOrNull { isValidIpv4(it) } ?: "8.8.8.8"
+        val hijackDeferred = async(Dispatchers.IO) {
+            query(
+                hijackTarget, "nx-$nonce.$TEST_DOMAIN", TYPE_A, null,
+                1800, sockets, cancelled
+            )
+        }
+        val udpAnswers = udpDeferred.awaitAll().filterNotNull()
+        val nx = hijackDeferred.await()
+        val hijackState = when {
+            nx == null || nx.truncated -> "unknown"
+            nx.rcode == RCODE_NOERROR && (nx.hasA || nx.hasCname) -> "suspicious"
+            nx.rcode == RCODE_NXDOMAIN && !nx.hasA -> "clean"
+            else -> "unknown"
+        }
+        NetworkCheck(
+            udp53Ok = udpAnswers.isNotEmpty(),
+            tcp53Ok = tcpDeferred.await(),
+            currentDns = currentDns.distinct().take(4),
+            hijackState = hijackState,
+            pingMs = udpAnswers.minOfOrNull { it.pingMs } ?: -1L
+        )
+    }
+
+    private fun tcpDnsWorks(ip: String): Boolean {
+        val id = java.security.SecureRandom().nextInt(65536)
+        val queryBytes = buildQuery(id, TEST_DOMAIN, TYPE_A, EDNS_SIZE)
+        return try {
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress(ip, 53), 2200)
+                socket.soTimeout = 2200
+                val output = socket.getOutputStream()
+                output.write((queryBytes.size shr 8) and 0xFF)
+                output.write(queryBytes.size and 0xFF)
+                output.write(queryBytes)
+                output.flush()
+                val input = socket.getInputStream()
+                val hi = input.read()
+                val lo = input.read()
+                if (hi < 0 || lo < 0) return false
+                val length = (hi shl 8) or lo
+                if (length !in 12..8192) return false
+                val buffer = ByteArray(length)
+                var read = 0
+                while (read < length) {
+                    val count = input.read(buffer, read, length - read)
+                    if (count < 0) return false
+                    read += count
+                }
+                val parsed = parseResponse(buffer, length, id, TEST_DOMAIN, TYPE_A, EDNS_SIZE)
+                parsed != null && parsed.rcode == RCODE_NOERROR && parsed.hasA
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** DNSهای معروف برای انتخاب سریع؛ همان تست عمیق و امتیاز اسکن اصلی را می‌گیرند. */
+    val famousDns: List<Pair<String, String>> = listOf(
+        "شکن" to "178.22.122.100",
+        "شکن ۲" to "185.51.200.2",
+        "الکترو" to "78.157.42.100",
+        "Cloudflare" to "1.1.1.1",
+        "Google" to "8.8.8.8",
+        "Quad9" to "9.9.9.9",
+        "OpenDNS" to "208.67.222.222",
+        "AdGuard" to "94.140.14.14"
+    )
+
+    suspend fun quickFamousDns(tunnelDomain: String? = null): List<FamousDns> = coroutineScope {
+        val sockets = ConcurrentHashMap.newKeySet<DatagramSocket>()
+        val cancelled = AtomicBoolean(false)
+        val nonce = Random.nextInt(1_000_000_000).toString(36)
+        famousDns.map { (name, ip) ->
+            async(Dispatchers.IO) {
+                val first = query(ip, TEST_DOMAIN, TYPE_A, EDNS_SIZE, 1800, sockets, cancelled)
+                val result = if (first != null && first.rcode == RCODE_NOERROR && first.hasA && !first.truncated) {
+                    deepTest(ip, first.pingMs, nonce, sockets, cancelled, tunnelDomain)
+                } else {
+                    null
+                }
+                FamousDns(name, ip, result)
+            }
+        }.awaitAll().sortedWith(
+            compareByDescending<FamousDns> { it.result?.domainOk == true }
+                .thenByDescending { it.result?.score ?: -1 }
+                .thenBy { it.result?.pingMs ?: Long.MAX_VALUE }
+        )
+    }
+
+    /**
+     * جواب واقعی ریزالور برای کاربر کمی تخصصی؛ پیش‌فرض پنهان است و فقط
+     * با باز کردن تریگر اختیاری در جزئیات نتیجه صدا زده می‌شود.
+     */
+    suspend fun inspectResolver(ip: String, tunnelDomain: String?): ResolverAnswerDetail =
+        withContext(Dispatchers.IO) {
+            val sockets = ConcurrentHashMap.newKeySet<DatagramSocket>()
+            val cancelled = AtomicBoolean(false)
+            val domain = tunnelDomain?.let { effectiveTunnelDomain(it) }
+            val target = domain ?: TEST_DOMAIN
+            val nonce = Random.nextInt(1_000_000_000).toString(36)
+            fun line(label: String, name: String, type: Int): String {
+                val response = query(ip, name, type, EDNS_SIZE, 2000, sockets, cancelled)
+                if (response == null) return "$label: پاسخی نیامد"
+                val rcode = when (response.rcode) {
+                    RCODE_NOERROR -> "NOERROR"
+                    RCODE_NXDOMAIN -> "NXDOMAIN"
+                    2 -> "SERVFAIL"
+                    5 -> "REFUSED"
+                    else -> "RCODE ${response.rcode}"
+                }
+                val records = response.records.take(4).joinToString(" · ")
+                return buildString {
+                    append("$label: $rcode · ${response.pingMs}ms")
+                    if (response.truncated) append(" · truncated")
+                    if (records.isNotBlank()) append("\n  $records")
+                }
+            }
+            val lines = mutableListOf<String>()
+            lines.add("Resolver: $ip")
+            lines.add(line("A $target", target, TYPE_A))
+            lines.add(line("TXT $target", target, TYPE_TXT))
+            if (domain != null) {
+                lines.add(line("NS $domain", domain, TYPE_NS))
+                lines.add(line("SOA $domain", domain, TYPE_SOA))
+            }
+            lines.add(line("NXDOMAIN test", "nx-$nonce.$TEST_DOMAIN", TYPE_A))
+            ResolverAnswerDetail(lines)
+        }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val scanDispatcher = Dispatchers.IO.limitedParallelism(CONCURRENCY)
@@ -823,7 +1052,9 @@ object DnsScanner {
         val recursionAvailable: Boolean = false,
         /** مالک رکورد SOA در بخش مرجع؛ نشانه جواب از زون خود دامنه. */
         val soaOwner: String? = null,
-        val nsOwner: String? = null
+        val nsOwner: String? = null,
+        /** متن کوتاه رکوردهای واقعی، فقط برای جزئیات تخصصی اختیاری. */
+        val records: List<String> = emptyList()
     )
 
     /**
@@ -1000,6 +1231,7 @@ object DnsScanner {
         val cnameTargets = mutableSetOf<String>()
         var soaOwner: String? = null
         var nsOwner: String? = null
+        val records = mutableListOf<String>()
 
         // هر سه بخش جواب، مرجع و اضافی خوانده می‌شوند تا OPT هم پیدا شود.
         val sections = listOf(answerCount, authorityCount, additionalCount)
@@ -1012,6 +1244,38 @@ object DnsScanner {
                 val rdLength = u16(data, next + 8)
                 val rdataStart = next + 10
                 if (rdataStart + rdLength > length) return null
+                if (records.size < 12 && recordClass == CLASS_IN) {
+                    val recordText = when {
+                        type == TYPE_A && rdLength == 4 ->
+                            "A " + (0..3).joinToString(".") {
+                                (data[rdataStart + it].toInt() and 0xFF).toString()
+                            }
+                        type == TYPE_NS -> readName(data, length, rdataStart)?.first?.let { "NS $it" }
+                        type == TYPE_SOA -> readName(data, length, rdataStart)?.first?.let { "SOA $it" }
+                        type == 5 -> readName(data, length, rdataStart)?.first?.let { "CNAME $it" }
+                        type == TYPE_TXT && rdLength > 1 -> {
+                            val parts = mutableListOf<String>()
+                            var pos = rdataStart
+                            while (pos < rdataStart + rdLength) {
+                                val len = data[pos].toInt() and 0xFF
+                                pos++
+                                if (pos + len > rdataStart + rdLength) break
+                                parts.add(
+                                    String(data, pos, len, Charsets.UTF_8)
+                                        .filter { !it.isISOControl() }
+                                        .take(80)
+                                )
+                                pos += len
+                            }
+                            if (parts.isEmpty()) null else "TXT " + parts.joinToString(" ")
+                        }
+                        type == TYPE_NULL && rdLength > 0 -> "NULL ${rdLength}B"
+                        else -> null
+                    }
+                    if (!recordText.isNullOrBlank()) {
+                        records.add(if (owner.isBlank()) recordText else "$owner $recordText")
+                    }
+                }
                 if (sectionIndex == 0 && recordClass == CLASS_IN) {
                     val ownerMatches = owner.equals(expectedDomain, true) || cnameTargets.any { it.equals(owner, true) }
                     if (type == 5) {
@@ -1056,7 +1320,8 @@ object DnsScanner {
             hasCname = hasCname,
             recursionAvailable = (flags and 0x0080) != 0,
             soaOwner = soaOwner,
-            nsOwner = nsOwner
+            nsOwner = nsOwner,
+            records = records
         )
     }
 }

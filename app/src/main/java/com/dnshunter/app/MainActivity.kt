@@ -1000,6 +1000,23 @@ private fun detectNetwork(context: Context): String {
     }
 }
 
+/** DNSهای فعلی خود گوشی؛ فقط برای وضعیت ساده شبکه و جزئیات اختیاری. */
+private fun currentDnsServers(context: Context): List<String> = try {
+    val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    val network = manager.activeNetwork
+    if (network == null) {
+        emptyList()
+    } else {
+        manager.getLinkProperties(network)?.dnsServers
+            ?.mapNotNull { it.hostAddress }
+            ?.filter { DnsScanner.isValidIpv4(it) }
+            ?.distinct()
+            .orEmpty()
+    }
+} catch (_: Exception) {
+    emptyList()
+}
+
 /**
  * دکمه Tactile 3D / Playful Flow طبق مشخصات امین:
  * لبه پایین تیره‌تر، سایه ۵dp، موقع فشار ۴dp پایین می‌رود و سایه ۱dp می‌شود.
@@ -2090,6 +2107,12 @@ private fun DnsHunterApp(
     }
     var quickMode by remember { mutableStateOf(Store.loadQuickMode(context)) }
     var qualityInfo by remember { mutableStateOf<ResolverResult?>(null) }
+    var answerDetail by remember { mutableStateOf<ResolverAnswerDetail?>(null) }
+    var answerDetailLoading by remember { mutableStateOf(false) }
+    var networkCheck by remember { mutableStateOf<NetworkCheck?>(null) }
+    var checkingNetwork by remember { mutableStateOf(false) }
+    var famousDns by remember { mutableStateOf<List<FamousDns>>(emptyList()) }
+    var testingFamous by remember { mutableStateOf(false) }
     var infoMessage by remember { mutableStateOf<String?>(null) }
     var canResume by ScanRuntime.canResume
     val checkedIps = ScanRuntime.checkedIps
@@ -2319,6 +2342,16 @@ private fun DnsHunterApp(
         }
     }
 
+    // وضعیت شبکه و تست معروف‌ها مال همان شبکه‌اند؛ با عوض شدن شبکه پاک می‌شوند.
+    var lastNetworkForChecks by remember { mutableStateOf(networkLabel) }
+    LaunchedEffect(networkLabel) {
+        if (networkLabel != lastNetworkForChecks) {
+            lastNetworkForChecks = networkLabel
+            networkCheck = null
+            famousDns = emptyList()
+        }
+    }
+
     LaunchedEffect(MainActivity.openResultsRequest) {
         if (MainActivity.openResultsRequest > 0) {
             // اگر صفحه از نو ساخته شده باشد، آخرین اسکن تاریخچه نشان داده می‌شود.
@@ -2346,6 +2379,53 @@ private fun DnsHunterApp(
     fun copyText(text: String, message: String) {
         clipboard.setText(AnnotatedString(text))
         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    }
+
+    fun checkNetworkNow() {
+        if (checkingNetwork || scanning) return
+        networkLabel = detectNetwork(context)
+        if (networkLabel == "بدون شبکه") {
+            infoMessage = "اینترنت وصل نیست. اول وای‌فای یا دیتای گوشی را وصل کن، بعد وضعیت شبکه را بررسی کن."
+            return
+        }
+        checkingNetwork = true
+        scope.launch {
+            networkCheck = withContext(Dispatchers.IO) {
+                DnsScanner.checkNetwork(currentDnsServers(context))
+            }
+            checkingNetwork = false
+        }
+    }
+
+    fun testFamousDns() {
+        if (testingFamous || scanning || retesting) return
+        networkLabel = detectNetwork(context)
+        if (networkLabel == "بدون شبکه") {
+            infoMessage = "اینترنت وصل نیست. اول وای‌فای یا دیتای گوشی را وصل کن، بعد تست سریع را بزن."
+            return
+        }
+        testingFamous = true
+        scope.launch {
+            famousDns = withContext(Dispatchers.IO) {
+                DnsScanner.quickFamousDns(DnsScanner.effectiveTunnelDomain(tunnelDomain))
+            }
+            testingFamous = false
+        }
+    }
+
+    fun inspectAnswer(result: ResolverResult) {
+        if (answerDetailLoading) return
+        answerDetailLoading = true
+        answerDetail = null
+        scope.launch {
+            answerDetail = withContext(Dispatchers.IO) {
+                DnsScanner.inspectResolver(
+                    result.ip,
+                    DnsScanner.effectiveTunnelDomain(tunnelDomain)
+                )
+            }
+            answerDetailLoading = false
+        }
     }
 
     fun saveCheckpoint(network: String = networkLabel) {
@@ -2694,7 +2774,13 @@ private fun DnsHunterApp(
                     onResume = { startScan(resumeOnlyIps, resume = true) },
                     finishing = finishing,
                     onFinishScan = { if (scanning) finishScan() else startScan(resumeOnlyIps, resume = true, finishImmediately = true) },
-                    onQualityClick = { qualityInfo = it }
+                    onQualityClick = { qualityInfo = it; answerDetail = null },
+                    networkCheck = networkCheck,
+                    checkingNetwork = checkingNetwork,
+                    onCheckNetwork = { checkNetworkNow() },
+                    famousDns = famousDns,
+                    testingFamous = testingFamous,
+                    onTestFamous = { testFamousDns() }
                 )
                 1 -> ResultsScreen(
                     results = shownResults,
@@ -2725,27 +2811,85 @@ private fun DnsHunterApp(
                     onQuickRetest = { quickRetest(shownResults) },
                     hasDomainResults = DnsScanner.effectiveTunnelDomain(tunnelDomain) != null &&
                         shownResults.any { it.domainOk },
-                    onQualityClick = { qualityInfo = it },
+                    onQualityClick = { qualityInfo = it; answerDetail = null },
                     onShareReport = {
                         val top = shownResults.take(10)
                         val report = buildString {
                             appendLine("گزارش اسکن DNS Hunter")
+                            appendLine("━━━━━━━━━━━━")
                             appendLine("شبکه: ${viewingRecord?.network ?: networkLabel}")
                             appendLine("زمان: ${faDate(viewingRecord?.timestamp ?: System.currentTimeMillis())}")
+                            appendLine("منبع لیست: $sourceLabel")
+                            val domain = DnsScanner.effectiveTunnelDomain(tunnelDomain)
+                            appendLine(
+                                if (domain == null) {
+                                    "دامنه تونل: ندارد؛ اسکن عمومی است"
+                                } else {
+                                    "دامنه تونل: تنظیم شده؛ تأییدشده‌ها: ${fa(shownResults.count { it.domainOk })}"
+                                }
+                            )
+                            networkCheck?.let { check ->
+                                appendLine(
+                                    "وضعیت شبکه: UDP ۵۳ " +
+                                        if (check.udp53Ok) "باز" else "بسته/بی‌پاسخ" +
+                                        " · TCP ۵۳ " +
+                                        if (check.tcp53Ok) "باز" else "بسته/بی‌پاسخ" +
+                                        " · هایجک: " + when (check.hijackState) {
+                                            "clean" -> "دیده نشد"
+                                            "suspicious" -> "مشکوک"
+                                            else -> "نامعلوم"
+                                        }
+                                )
+                            }
+                            appendLine()
+                            appendLine("خلاصه")
                             appendLine("ریزالور سالم: ${fa(shownResults.size)}")
+                            appendLine(
+                                "عالی: ${fa(shownResults.count { it.quality == "عالی" })} · " +
+                                    "خوب: ${fa(shownResults.count { it.quality == "خوب" })} · " +
+                                    "متوسط: ${fa(shownResults.count { it.quality == "متوسط" })}"
+                            )
                             if (shownHijacked > 0) {
                                 appendLine("هایجک‌کننده حذف‌شده: ${fa(shownHijacked)}")
                             }
                             appendLine()
-                            appendLine("بهترین‌ها:")
+                            appendLine("۱۰ بهترین")
                             top.forEachIndexed { index, r ->
-                                appendLine("${fa(index + 1)}. ${r.ip} · پینگ ${fa(r.pingMs)}ms · ${r.quality} ${fa(r.score)}")
+                                appendLine(
+                                    "${fa(index + 1)}. ${r.ip} · پینگ ${fa(r.pingMs)}ms · ${r.quality} ${fa(r.score)}" +
+                                        if (r.domainOk) " · ✓ دامنه" else ""
+                                )
                             }
+                            appendLine()
+                            appendLine("فقط آی‌پی‌ها")
+                            top.forEach { appendLine(it.ip) }
+                            appendLine()
+                            appendLine("قدم بعدی: بهترین‌ها را در SlipNet یا WhiteDNS بگذار و همان‌جا تست نهایی را بگیر.")
+                            append("ساخته‌شده با DNS Hunter · $CreatorName")
                         }
                         shareText(report, "اشتراک گزارش اسکن")
                     },
                     onShareText = { ips ->
                         shareText(ips.joinToString("\n"), "اشتراک لیست ریزالورها")
+                    },
+                    onCopySmsCode = { ips ->
+                        val code = DnsScanner.encodeSmsList(ips)
+                        if (code.isBlank()) {
+                            Toast.makeText(context, "ریزالوری برای کد پیامکی نیست", Toast.LENGTH_SHORT).show()
+                        } else {
+                            copyText(code, "کد پیامکی ${fa(ips.size)} ریزالور کپی شد")
+                        }
+                    },
+                    onShareSmsCode = { ips ->
+                        val code = DnsScanner.encodeSmsList(ips)
+                        if (code.isBlank()) {
+                            Toast.makeText(context, "ریزالوری برای کد پیامکی نیست", Toast.LENGTH_SHORT).show()
+                        } else {
+                            shareText(
+                                "کد پیامکی DNS Hunter:\n$code\nدر DNS Hunter ← تنظیمات ← لیست ریزالورها ← وارد کردن بچسبانش.",
+                                "اشتراک کد پیامکی ریزالورها"
+                            )
+                        }
                     }
                 )
                 2 -> HistoryScreen(
@@ -2901,6 +3045,31 @@ private fun DnsHunterApp(
                             .ifEmpty { DnsScanner.loadResolvers(context) }
                             .joinToString("\n")
                         shareText(text, "اشتراک لیست ریزالورها")
+                    },
+                    onCopySmsCurrentList = {
+                        val ips = customResolvers
+                            .ifEmpty { DnsScanner.loadResolvers(context) }
+                            .take(50)
+                        val code = DnsScanner.encodeSmsList(ips)
+                        if (code.isBlank()) {
+                            Toast.makeText(context, "ریزالوری برای کد پیامکی نیست", Toast.LENGTH_SHORT).show()
+                        } else {
+                            copyText(code, "کد پیامکی ${fa(ips.size)} ریزالور اول کپی شد")
+                        }
+                    },
+                    onShareSmsCurrentList = {
+                        val ips = customResolvers
+                            .ifEmpty { DnsScanner.loadResolvers(context) }
+                            .take(50)
+                        val code = DnsScanner.encodeSmsList(ips)
+                        if (code.isBlank()) {
+                            Toast.makeText(context, "ریزالوری برای کد پیامکی نیست", Toast.LENGTH_SHORT).show()
+                        } else {
+                            shareText(
+                                "کد پیامکی DNS Hunter:\n$code\nدر DNS Hunter ← تنظیمات ← لیست ریزالورها ← وارد کردن بچسبانش.",
+                                "اشتراک کد پیامکی ریزالورها"
+                            )
+                        }
                     }
                 )
             }
@@ -2968,34 +3137,114 @@ private fun DnsHunterApp(
         })
     }
     qualityInfo?.let { result ->
-        InfoDialog(
-            title = "امتیاز ${fa(result.score)} یعنی چی؟",
-            body = buildString {
-                appendLine("برچسب این ریزالور «${result.quality}» است و پینگش ${fa(result.pingMs)} میلی‌ثانیه است.")
-                appendLine()
-                appendLine(if (result.nxdomainOk) "✓ جواب جعلی نمی‌دهد (هایجک نمی‌کند)" else "• در تست جواب جعلی کامل قبول نشد")
-                appendLine(if (result.ednsOk) "✓ پاسخ بزرگ می‌فرستد؛ برای تونل سریع‌تر است" else "• پاسخ بزرگ نمی‌فرستد")
-                appendLine(if (result.longNameOk) "✓ نام بلند شبیه ترافیک تونل را قبول می‌کند" else "• نام بلند را خوب قبول نکرد")
-                appendLine(if (result.txtOk) "✓ رکورد TXT رد می‌کند" else "• رکورد TXT رد نکرد")
-                if (result.domainOk) {
-                    appendLine(
-                        "✓ برای دامنه تونل خودت تأیید شد" +
-                            if (result.domainProbesTotal > 0) {
-                                " (${fa(result.domainProbesPassed)} از ${fa(result.domainProbesTotal)} تست دامنه‌ای" +
-                                    if (result.domainPingMs >= 0) "، پینگ دامنه ${fa(result.domainPingMs)} میلی‌ثانیه" else "" +
-                                    ")"
-                            } else {
-                                ""
-                            }
-                    )
-                } else if (result.domainProbesTotal > 0) {
-                    appendLine("• برای دامنه‌ات تأیید نشد (${fa(result.domainProbesPassed)} از ${fa(result.domainProbesTotal)} تست دامنه‌ای قبول شد)")
+        val body = buildString {
+            appendLine("برچسب این ریزالور «${result.quality}» است و پینگش ${fa(result.pingMs)} میلی‌ثانیه است.")
+            appendLine()
+            appendLine(if (result.nxdomainOk) "✓ جواب جعلی نمی‌دهد (هایجک نمی‌کند)" else "• در تست جواب جعلی کامل قبول نشد")
+            appendLine(if (result.ednsOk) "✓ پاسخ بزرگ می‌فرستد؛ برای تونل سریع‌تر است" else "• پاسخ بزرگ نمی‌فرستد")
+            appendLine(if (result.longNameOk) "✓ نام بلند شبیه ترافیک تونل را قبول می‌کند" else "• نام بلند را خوب قبول نکرد")
+            appendLine(if (result.txtOk) "✓ رکورد TXT رد می‌کند" else "• رکورد TXT رد نکرد")
+            if (result.domainOk) {
+                appendLine(
+                    "✓ برای دامنه تونل خودت تأیید شد" +
+                        if (result.domainProbesTotal > 0) {
+                            " (${fa(result.domainProbesPassed)} از ${fa(result.domainProbesTotal)} تست دامنه‌ای" +
+                                if (result.domainPingMs >= 0) "، پینگ دامنه ${fa(result.domainPingMs)} میلی‌ثانیه" else "" +
+                                ")"
+                        } else {
+                            ""
+                        }
+                )
+            } else if (result.domainProbesTotal > 0) {
+                appendLine("• برای دامنه‌ات تأیید نشد (${fa(result.domainProbesPassed)} از ${fa(result.domainProbesTotal)} تست دامنه‌ای قبول شد)")
+            }
+            appendLine()
+            append("امتیاز بالاتر و پینگ کمتر یعنی انتخاب بهتر. این تضمین اتصال نیست؛ بهترین‌ها را در برنامه تونل امتحان کن.")
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.55f))
+                .clickable {
+                    qualityInfo = null
+                    answerDetail = null
                 }
-                appendLine()
-                append("امتیاز بالاتر و پینگ کمتر یعنی انتخاب بهتر. این تضمین اتصال نیست؛ بهترین‌ها را در برنامه تونل امتحان کن.")
-            },
-            onClose = { qualityInfo = null }
-        )
+                .padding(horizontal = 18.dp)
+                .padding(
+                    top = topSafePadding() + 18.dp,
+                    bottom = WindowInsets.navigationBars.asPaddingValues()
+                        .calculateBottomPadding() + 18.dp
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            PanelCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 560.dp)
+                    .clickable { }
+            ) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        "امتیاز ${fa(result.score)} یعنی چی؟",
+                        fontSize = 16.sp, fontWeight = FontWeight.Black, color = palette.ink
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(body, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = palette.muted)
+                    Spacer(modifier = Modifier.height(10.dp))
+                    TriggerSection(
+                        title = "جواب واقعی ریزالور (تخصصی، اختیاری)",
+                        subtitle = "رکوردهای واقعی A و TXT و دامنه تونل",
+                        icon = "domain"
+                    ) {
+                        PanelCard(modifier = Modifier.fillMaxWidth()) {
+                            Column {
+                                Text(
+                                    "برای کاربر ساده لازم نیست؛ فقط اگر می‌خواهی ببینی جواب سالم است یا مسموم.",
+                                    fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                                )
+                                Spacer(modifier = Modifier.height(7.dp))
+                                TactileButton(
+                                    text = if (answerDetailLoading) "در حال گرفتن جواب واقعی…" else "دیدن جواب واقعی",
+                                    background = palette.softBg,
+                                    lip = palette.softBorder,
+                                    textColor = palette.softText,
+                                    onClick = { inspectAnswer(result) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    height = 44.dp, radius = 12.dp, fontSize = 13f,
+                                    shadowDepth = 3.dp, pressDepth = 2.dp,
+                                    enabled = !answerDetailLoading,
+                                    loading = answerDetailLoading
+                                )
+                                answerDetail?.let { detail ->
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                        Text(
+                                            detail.lines.joinToString("\n"),
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = palette.ink
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    TactileButton(
+                        text = "فهمیدم",
+                        background = PrimaryBg,
+                        lip = PrimaryLip,
+                        onClick = {
+                            qualityInfo = null
+                            answerDetail = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        height = 48.dp, radius = 14.dp, fontSize = 14f
+                    )
+                }
+            }
+        }
     }
     infoMessage?.let { message ->
         InfoDialog(title = "یه لحظه صبر کن", body = message, onClose = { infoMessage = null })
@@ -3358,7 +3607,13 @@ private fun ScanScreen(
     onResume: () -> Unit,
     finishing: Boolean,
     onFinishScan: () -> Unit,
-    onQualityClick: (ResolverResult) -> Unit
+    onQualityClick: (ResolverResult) -> Unit,
+    networkCheck: NetworkCheck?,
+    checkingNetwork: Boolean,
+    onCheckNetwork: () -> Unit,
+    famousDns: List<FamousDns>,
+    testingFamous: Boolean,
+    onTestFamous: () -> Unit
 ) {
     val palette = LocalPalette.current
     val liveList = rememberFollowTop(
@@ -3370,6 +3625,8 @@ private fun ScanScreen(
     val compactHeight = LocalCompactHeight.current
     val scanTips = listOf(
         "قبل از اسکن، VPN را خاموش کن تا نتیجه شبکه خودت را بگیری.",
+        "«وضعیت شبکه من» ساده می‌گوید پورت ۵۳ باز است یا نه و هایجک دیده می‌شود یا نه؛ جزئیات تخصصی‌اش اختیاری و داخل تریگر است.",
+        "«تست سریع DNSهای معروف» برای انتخاب فوری است؛ برای پیدا کردن بهترین ریزالور همین شبکه، اسکن اصلی دقیق‌تر است.",
         "برای وای‌فای و دیتای گوشی جدا اسکن بزن؛ سالم هر شبکه فرق می‌کند.",
         "اسکن سریع بخشی از لیست را زودتر بررسی می‌کند؛ اسکن کامل همه لیست را دقیق‌تر و کندتر.",
         "وسط اسکن می‌توانی بروی برنامه دیگر؛ اسکن ادامه دارد. اعلان پیشرفت فقط بیرون برنامه می‌آید و وقتی برگردی پنهان می‌شود.",
@@ -3380,7 +3637,7 @@ private fun ScanScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .then(if (compactHeight) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+            .then(if (compactHeight || !scanning) Modifier.verticalScroll(rememberScrollState()) else Modifier)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("اسکن", fontSize = 15.sp, fontWeight = FontWeight.Black, color = palette.ink)
@@ -3441,6 +3698,146 @@ private fun ScanScreen(
         }
 
         Spacer(modifier = Modifier.height(9.dp))
+
+        PanelCard(modifier = Modifier.fillMaxWidth()) {
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "وضعیت شبکه من",
+                            fontSize = 13.sp, fontWeight = FontWeight.Black, color = palette.ink
+                        )
+                        Text(
+                            when {
+                                checkingNetwork -> "در حال بررسی ساده شبکه…"
+                                networkCheck == null -> "قبل اسکن ببین پورت ۵۳ و هایجک چه وضعی دارند."
+                                else -> {
+                                    val check = networkCheck
+                                    "UDP ۵۳ " + if (check.udp53Ok) "باز" else "بسته/بی‌پاسخ" +
+                                        " · TCP ۵۳ " + if (check.tcp53Ok) "باز" else "بسته/بی‌پاسخ" +
+                                        " · هایجک: " + when (check.hijackState) {
+                                            "clean" -> "دیده نشد ✓"
+                                            "suspicious" -> "مشکوک ⚠"
+                                            else -> "نامعلوم"
+                                        }
+                                }
+                            },
+                            fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                        )
+                    }
+                    TactileButton(
+                        text = if (checkingNetwork) "بررسی…" else if (networkCheck == null) "بررسی کن" else "دوباره",
+                        background = palette.softBg,
+                        lip = palette.softBorder,
+                        textColor = palette.softText,
+                        onClick = onCheckNetwork,
+                        modifier = Modifier.width(92.dp),
+                        height = 40.dp, radius = 12.dp, fontSize = 12.5f,
+                        shadowDepth = 3.dp, pressDepth = 2.dp,
+                        enabled = !checkingNetwork && !scanning,
+                        loading = checkingNetwork
+                    )
+                }
+                networkCheck?.let { check ->
+                    if (!check.udp53Ok) {
+                        Spacer(modifier = Modifier.height(5.dp))
+                        Text(
+                            "UDP ۵۳ جواب نداد؛ اسکن ریزالور روی این شبکه سخت می‌شود. VPN را خاموش کن یا شبکه را عوض کن.",
+                            fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.warningText
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(7.dp))
+                    TriggerSection(
+                        title = "جزئیات شبکه (تخصصی، اختیاری)",
+                        subtitle = "DNS فعلی گوشی و معنی نتیجه",
+                        icon = "domain"
+                    ) {
+                        PanelCard(modifier = Modifier.fillMaxWidth()) {
+                            Column {
+                                Text(
+                                    "DNS فعلی گوشی: " +
+                                        if (check.currentDns.isEmpty()) "خوانده نشد" else check.currentDns.joinToString(" · "),
+                                    fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                                )
+                                if (check.pingMs >= 0) {
+                                    Text(
+                                        "پینگ DNS معروف: ${fa(check.pingMs)} میلی‌ثانیه",
+                                        fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                                    )
+                                }
+                                Text(
+                                    "UDP ۵۳ برای اسکن و تونل DNS لازم است. TCP ۵۳ بسته بودن به‌تنهایی اسکن را خراب نمی‌کند. هایجک مشکوک یعنی برای دامنه ناموجود جواب جعلی برگشته است.",
+                                    fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(7.dp))
+                TactileButton(
+                    text = if (testingFamous) "در حال تست DNSهای معروف…" else "تست سریع DNSهای معروف",
+                    background = palette.softBg,
+                    lip = palette.softBorder,
+                    textColor = palette.softText,
+                    onClick = onTestFamous,
+                    modifier = Modifier.fillMaxWidth(),
+                    height = 42.dp, radius = 12.dp, fontSize = 12.5f,
+                    shadowDepth = 3.dp, pressDepth = 2.dp,
+                    enabled = !testingFamous && !scanning,
+                    loading = testingFamous
+                )
+                if (famousDns.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        "روی هرکدام بزن تا آی‌پی‌اش کپی شود؛ «بدون پاسخ» یعنی روی این شبکه جواب نداد.",
+                        fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    famousDns.forEach { famous ->
+                        val result = famous.result
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(palette.softBg)
+                                .border(1.dp, palette.softBorder, RoundedCornerShape(12.dp))
+                                .clickable { onCopyIp(famous.ip) }
+                                .padding(horizontal = 9.dp, vertical = 7.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                famous.name,
+                                fontSize = 12.sp, fontWeight = FontWeight.Black, color = palette.ink
+                            )
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Text(
+                                    famous.ip,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 12.sp, fontWeight = FontWeight.Black, color = palette.ink
+                                )
+                            }
+                            Text(
+                                if (result == null) {
+                                    "بدون پاسخ"
+                                } else {
+                                    "${fa(result.pingMs)}ms · ${result.quality} ${fa(result.score)}" +
+                                        if (result.domainOk) " · ✓ دامنه" else ""
+                                },
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (result == null) palette.dangerText else palette.successText
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(5.dp))
+                    }
+                }
+            }
+        }
 
         PanelCard(modifier = Modifier.fillMaxWidth()) {
             Column {
@@ -3676,7 +4073,7 @@ private fun ScanScreen(
                         color = palette.muted
                     )
                 }
-                Spacer(modifier = Modifier.then(if (compactHeight) Modifier.height(8.dp) else Modifier.weight(1f)))
+                Spacer(modifier = Modifier.then(if (compactHeight || !scanning) Modifier.height(8.dp) else Modifier.weight(1f)))
             } else {
                 LazyColumn(
                     state = liveList.listState,
@@ -3782,7 +4179,7 @@ private fun ScanScreen(
                 )
                 Spacer(modifier = Modifier.height(9.dp))
             }
-            Spacer(modifier = Modifier.then(if (compactHeight) Modifier.height(8.dp) else Modifier.weight(1f)))
+            Spacer(modifier = Modifier.then(if (compactHeight || !scanning) Modifier.height(8.dp) else Modifier.weight(1f)))
         }
     }
 }
@@ -3807,7 +4204,9 @@ private fun ResultsScreen(
     onQuickRetest: () -> Unit,
     hasDomainResults: Boolean,
     onQualityClick: (ResolverResult) -> Unit,
-    onShareReport: () -> Unit
+    onShareReport: () -> Unit,
+    onCopySmsCode: (List<String>) -> Unit,
+    onShareSmsCode: (List<String>) -> Unit
 ) {
     val palette = LocalPalette.current
     var pingLimit by rememberSaveable { mutableIntStateOf(0) }
@@ -3850,7 +4249,8 @@ private fun ResultsScreen(
         "روی هر ریزالور بزن تا آی‌پی‌اش کپی شود؛ ستاره کنارش آن را علاقه‌مندی می‌کند.",
         "روی برچسب «عالی / خوب / متوسط» بزن تا ببینی امتیازش از کجا آمده.",
         "دکمه سبز «کپی ۱۰ بهترین» را با همان فیلترهای فعال کپی می‌کند.",
-        "آیکون لغزنده فیلترهاست (پینگ، کیفیت، علاقه‌مندی و جست‌وجو)؛ آیکون اشتراک گزینه‌هاست (کپی همه، خروجی txt، اشتراک و تست سریع).",
+        "آیکون لغزنده فیلترهاست (پینگ، کیفیت، علاقه‌مندی و جست‌وجو)؛ آیکون اشتراک گزینه‌هاست (کپی همه، خروجی txt، اشتراک، گزارش مرتب و تست سریع).",
+        "اگر اینترنت ملی است و فقط پیامک کار می‌کند، از گزینه‌ها «کد پیامکی ۱۰ بهترین» را بفرست؛ گیرنده همان کد را در تنظیمات ← لیست ریزالورها ← وارد کردن می‌چسباند.",
         "بهترین‌ها را در SlipNet یا WhiteDNS بگذار و همان‌جا تست نهایی را بگیر.",
         "اگر کانفیگت دامنه تونل دارد حتماً از تنظیمات واردش کن؛ اسکن با همان دامنه تست می‌شود و فقط ریزالورهایی نشان «برای دامنه‌ات تأیید شد» می‌گیرند که جواب واقعی از دامنه‌ات برگردانند. بدون دامنه اسکن عمومی است و برای DNSTT تضمینی نیست."
     )
@@ -4310,6 +4710,37 @@ private fun ResultsScreen(
                         enabled = results.isNotEmpty()
                     )
                 }
+                Spacer(modifier = Modifier.height(7.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TactileButton(
+                        text = "کپی کد پیامکی ${fa(minOf(10, filtered.size))} بهترین",
+                        soundKind = KeySound.COPY,
+                        background = palette.softBg,
+                        lip = palette.softBorder,
+                        textColor = palette.softText,
+                        onClick = { onCopySmsCode(filtered.take(10).map { it.ip }) },
+                        modifier = Modifier.weight(1f),
+                        height = 44.dp, radius = 12.dp, fontSize = 12f,
+                        shadowDepth = 3.dp, pressDepth = 2.dp,
+                        enabled = filtered.isNotEmpty()
+                    )
+                    TactileButton(
+                        text = "اشتراک کد پیامکی",
+                        background = palette.softBg,
+                        lip = palette.softBorder,
+                        textColor = palette.softText,
+                        onClick = { onShareSmsCode(filtered.take(10).map { it.ip }) },
+                        modifier = Modifier.weight(1f),
+                        height = 44.dp, radius = 12.dp, fontSize = 12f,
+                        shadowDepth = 3.dp, pressDepth = 2.dp,
+                        enabled = filtered.isNotEmpty()
+                    )
+                }
+                Spacer(modifier = Modifier.height(5.dp))
+                Text(
+                    "برای نت ملی: کد کوتاه را با پیامک بفرست؛ گیرنده در «لیست ریزالورها ← وارد کردن» می‌چسباندش.",
+                    fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                )
             }
         }
         Spacer(modifier = Modifier.height(9.dp))
@@ -4627,7 +5058,9 @@ private fun SettingsScreen(
     lastScanIps: List<String>,
     favoriteIps: List<String>,
     onExportCurrentList: () -> Unit,
-    onShareCurrentList: () -> Unit
+    onShareCurrentList: () -> Unit,
+    onCopySmsCurrentList: () -> Unit,
+    onShareSmsCurrentList: () -> Unit
 ) {
     val palette = LocalPalette.current
     val context = LocalContext.current
@@ -4637,7 +5070,7 @@ private fun SettingsScreen(
         "ظاهر برنامه را خودکار، روشن یا تیره کن؛ «فونت و دکمه بزرگ» خواندن و زدن را راحت‌تر می‌کند.",
         "دامنه تونل اختیاری است و بیشتر کاربرها ندارند؛ خالی بماند اسکن عمومی کار می‌کند. اگر کانفیگت دامنه داده همان را بچسبان تا تست وابسته به دامنه‌ات شود، نه دامنه‌هایی مثل google.com.",
         "اگر اینترنت قطع یا ملی است، از «لیست ریزالورها ← آماده آفلاین» استفاده کن؛ همه رنج‌ها داخل برنامه‌اند و می‌توانی فقط یک بسته را اسکن کنی یا با لیست فعلی ترکیبش کنی. آخرین اسکن و علاقه‌مندی‌ها هم منبع آماده‌اند.",
-        "در «لیست ریزالورها ← وارد کردن» وقتی اینترنت هست به‌روز کن یا لیست خودت را با چسباندن، رنج آی‌پی، فایل txt/csv/json یا نشانی https وارد کن؛ خروجی و اشتراک لیست فعلی آفلاین هم کار می‌کند و «پاک کردن لیست من» تو را به همه رنج‌ها برمی‌گرداند.",
+        "در «لیست ریزالورها ← وارد کردن» وقتی اینترنت هست به‌روز کن یا لیست خودت را با چسباندن، رنج آی‌پی، فایل txt/csv/json یا نشانی https وارد کن؛ کد پیامکی DH1 را هم همان‌جا بچسبان. خروجی و اشتراک لیست فعلی آفلاین هم کار می‌کند و «پاک کردن لیست من» تو را به همه رنج‌ها برمی‌گرداند.",
         "از تاریخچه و علاقه‌مندی‌ها پشتیبان بگیر تا با عوض کردن گوشی برشان گردانی؛ «راهنمای شروع» هم آموزش اولین اجرا را دوباره نشان می‌دهد."
     )
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -5035,7 +5468,7 @@ private fun SettingsScreen(
                             if (customCount > 0) {
                                 "الان لیست خودت فعال است: ${fa(customCount)} ریزالور."
                             } else {
-                                "آی‌پی، رنج مثل 185.51.200.0/24 یا 1.2.3.1-50، لیست CSV و JSON یا نشانی https فایل لیست را بچسبان؛ اسکن بعدی فقط روی همان‌ها است."
+                                "آی‌پی، رنج مثل 185.51.200.0/24 یا 1.2.3.1-50، لیست CSV و JSON، نشانی https فایل لیست یا کد پیامکی DH1 را بچسبان؛ اسکن بعدی فقط روی همان‌ها است."
                             },
                             fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
                         )
@@ -5044,7 +5477,7 @@ private fun SettingsScreen(
                             OutlinedTextField(
                                 value = importText,
                                 onValueChange = { importText = it },
-                                placeholder = { Text("1.1.1.1\n185.51.200.0/24\n8.8.8.8:53") },
+                                placeholder = { Text("1.1.1.1\n185.51.200.0/24\nDH1:...") },
                                 modifier = Modifier.fillMaxWidth().height(84.dp),
                                 shape = RoundedCornerShape(12.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
@@ -5160,6 +5593,35 @@ private fun SettingsScreen(
                     Spacer(modifier = Modifier.height(5.dp))
                     Text(
                         "خروجی و اشتراک آفلاین است؛ فایل را به گوشی دیگر بفرست و آنجا از «وارد کردن از فایل» بیاور.",
+                        fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TactileButton(
+                            text = "کپی کد پیامکی ۵۰ تای اول",
+                            soundKind = KeySound.COPY,
+                            background = palette.softBg,
+                            lip = palette.softBorder,
+                            textColor = palette.softText,
+                            onClick = onCopySmsCurrentList,
+                            modifier = Modifier.weight(1f),
+                            height = 42.dp, radius = 12.dp, fontSize = 11.5f,
+                            shadowDepth = 3.dp, pressDepth = 2.dp
+                        )
+                        TactileButton(
+                            text = "اشتراک کد پیامکی",
+                            background = palette.softBg,
+                            lip = palette.softBorder,
+                            textColor = palette.softText,
+                            onClick = onShareSmsCurrentList,
+                            modifier = Modifier.weight(1f),
+                            height = 42.dp, radius = 12.dp, fontSize = 11.5f,
+                            shadowDepth = 3.dp, pressDepth = 2.dp
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(5.dp))
+                    Text(
+                        "وقتی نت ملی است و فقط پیامک کار می‌کند، این کد کوتاه را بفرست؛ گیرنده در «وارد کردن» می‌چسباندش و لیست برمی‌گردد.",
                         fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
                     )
                             }
