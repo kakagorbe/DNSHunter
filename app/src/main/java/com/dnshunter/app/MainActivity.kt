@@ -1254,28 +1254,244 @@ private fun PanelCard(
     }
 }
 
-/** تریگر بازشونده: عنوان دکمه‌ای که محتوای زیرش را باز و بسته می‌کند. */
+/** آیکن برداری غنی هر بخش تنظیمات؛ داخل کاشی طلایی/سرمه‌ای تریگر. */
+@Composable
+private fun TriggerGraphicIcon(kind: String, color: Color, accent: Color) {
+    Canvas(modifier = Modifier.size(30.dp)) {
+        val w = size.width
+        val h = size.height
+        val stroke = w * 0.085f
+        val cap = androidx.compose.ui.graphics.StrokeCap.Round
+        fun line(x1: Float, y1: Float, x2: Float, y2: Float, c: Color = color, sw: Float = stroke) {
+            drawLine(c, Offset(w * x1, h * y1), Offset(w * x2, h * y2), strokeWidth = sw, cap = cap)
+        }
+        fun circle(x: Float, y: Float, r: Float, c: Color = color, filled: Boolean = false, sw: Float = stroke) {
+            if (filled) drawCircle(c, radius = w * r, center = Offset(w * x, h * y))
+            else drawCircle(c, radius = w * r, center = Offset(w * x, h * y), style = Stroke(width = sw))
+        }
+        fun roundRect(x: Float, y: Float, rw: Float, rh: Float, c: Color = color, filled: Boolean = false, sw: Float = stroke) {
+            val topLeft = Offset(w * x, h * y)
+            val rectSize = Size(w * rw, h * rh)
+            if (filled) drawRoundRect(c, topLeft = topLeft, size = rectSize, cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.08f, h * 0.08f))
+            else drawRoundRect(c, topLeft = topLeft, size = rectSize, cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.08f, h * 0.08f), style = Stroke(width = sw))
+        }
+        when (kind) {
+            "appearance" -> {
+                circle(0.5f, 0.5f, 0.34f)
+                drawArc(color, startAngle = -90f, sweepAngle = 180f, useCenter = true,
+                    topLeft = Offset(w * 0.16f, h * 0.16f), size = Size(w * 0.68f, h * 0.68f))
+                circle(0.5f, 0.5f, 0.10f, accent, filled = true)
+                line(0.5f, 0.05f, 0.5f, 0.14f, accent); line(0.5f, 0.86f, 0.5f, 0.95f, accent)
+                line(0.05f, 0.5f, 0.14f, 0.5f, accent); line(0.86f, 0.5f, 0.95f, 0.5f, accent)
+            }
+            "domain" -> {
+                circle(0.5f, 0.52f, 0.32f)
+                drawArc(color, 0f, 360f, false, Offset(w * 0.34f, h * 0.20f), Size(w * 0.32f, h * 0.64f), style = Stroke(width = stroke * 0.8f))
+                line(0.20f, 0.40f, 0.80f, 0.40f, sw = stroke * 0.8f)
+                line(0.20f, 0.64f, 0.80f, 0.64f, sw = stroke * 0.8f)
+                drawArc(accent, 18f, 310f, false, Offset(w * 0.04f, h * 0.30f), Size(w * 0.92f, h * 0.42f), style = Stroke(width = stroke))
+                circle(0.88f, 0.34f, 0.075f, accent, filled = true)
+                circle(0.50f, 0.52f, 0.055f, accent, filled = true)
+            }
+            "list" -> {
+                roundRect(0.16f, 0.10f, 0.68f, 0.80f)
+                roundRect(0.34f, 0.04f, 0.32f, 0.16f, accent, filled = true)
+                listOf(0.36f, 0.56f, 0.76f).forEach { y ->
+                    line(0.28f, y, 0.36f, y + 0.07f, accent); line(0.36f, y + 0.07f, 0.47f, y - 0.06f, accent)
+                    line(0.55f, y, 0.74f, y)
+                }
+            }
+            "offline" -> {
+                // بسته/جعبه با رادار رویش
+                val box = Path().apply {
+                    moveTo(w * 0.50f, h * 0.12f); lineTo(w * 0.86f, h * 0.30f); lineTo(w * 0.86f, h * 0.72f)
+                    lineTo(w * 0.50f, h * 0.90f); lineTo(w * 0.14f, h * 0.72f); lineTo(w * 0.14f, h * 0.30f); close()
+                }
+                drawPath(box, color, style = Stroke(width = stroke))
+                line(0.14f, 0.30f, 0.50f, 0.48f); line(0.86f, 0.30f, 0.50f, 0.48f); line(0.50f, 0.48f, 0.50f, 0.90f)
+                circle(0.50f, 0.30f, 0.11f, accent)
+                circle(0.50f, 0.30f, 0.035f, accent, filled = true)
+                line(0.50f, 0.30f, 0.59f, 0.22f, accent)
+            }
+            "import" -> {
+                roundRect(0.14f, 0.58f, 0.72f, 0.30f)
+                line(0.14f, 0.72f, 0.36f, 0.72f); line(0.64f, 0.72f, 0.86f, 0.72f)
+                line(0.50f, 0.08f, 0.50f, 0.52f, accent, stroke * 1.25f)
+                line(0.32f, 0.36f, 0.50f, 0.55f, accent, stroke * 1.25f)
+                line(0.68f, 0.36f, 0.50f, 0.55f, accent, stroke * 1.25f)
+                circle(0.50f, 0.72f, 0.045f, accent, filled = true)
+            }
+            "backup" -> {
+                val shield = Path().apply {
+                    moveTo(w * 0.50f, h * 0.07f); lineTo(w * 0.82f, h * 0.20f); lineTo(w * 0.82f, h * 0.48f)
+                    cubicTo(w * 0.82f, h * 0.72f, w * 0.68f, h * 0.86f, w * 0.50f, h * 0.94f)
+                    cubicTo(w * 0.32f, h * 0.86f, w * 0.18f, h * 0.72f, w * 0.18f, h * 0.48f)
+                    lineTo(w * 0.18f, h * 0.20f); close()
+                }
+                drawPath(shield, color, style = Stroke(width = stroke))
+                drawArc(accent, -35f, 255f, false, Offset(w * 0.31f, h * 0.27f), Size(w * 0.38f, h * 0.38f), style = Stroke(width = stroke))
+                line(0.68f, 0.20f, 0.70f, 0.34f, accent); line(0.70f, 0.34f, 0.57f, 0.31f, accent)
+                circle(0.50f, 0.46f, 0.045f, accent, filled = true)
+            }
+            "tips" -> {
+                circle(0.50f, 0.42f, 0.27f, accent)
+                line(0.38f, 0.68f, 0.62f, 0.68f); line(0.41f, 0.79f, 0.59f, 0.79f); line(0.45f, 0.90f, 0.55f, 0.90f, accent)
+                line(0.50f, 0.04f, 0.50f, 0.12f, accent); line(0.13f, 0.18f, 0.19f, 0.24f, accent)
+                line(0.87f, 0.18f, 0.81f, 0.24f, accent); line(0.08f, 0.45f, 0.16f, 0.45f, accent); line(0.92f, 0.45f, 0.84f, 0.45f, accent)
+                val filament = Path().apply {
+                    moveTo(w * 0.40f, h * 0.58f); lineTo(w * 0.46f, h * 0.38f); lineTo(w * 0.54f, h * 0.52f); lineTo(w * 0.60f, h * 0.34f)
+                }
+                drawPath(filament, color, style = Stroke(width = stroke * 0.85f))
+            }
+            else -> { // about / guide: کتاب باز با نشان
+                val book = Path().apply {
+                    moveTo(w * 0.50f, h * 0.24f)
+                    cubicTo(w * 0.38f, h * 0.13f, w * 0.24f, h * 0.12f, w * 0.13f, h * 0.17f)
+                    lineTo(w * 0.13f, h * 0.82f)
+                    cubicTo(w * 0.25f, h * 0.76f, w * 0.39f, h * 0.77f, w * 0.50f, h * 0.88f)
+                    cubicTo(w * 0.61f, h * 0.77f, w * 0.75f, h * 0.76f, w * 0.87f, h * 0.82f)
+                    lineTo(w * 0.87f, h * 0.17f)
+                    cubicTo(w * 0.76f, h * 0.12f, w * 0.62f, h * 0.13f, w * 0.50f, h * 0.24f)
+                    close()
+                }
+                drawPath(book, color, style = Stroke(width = stroke))
+                line(0.50f, 0.24f, 0.50f, 0.88f)
+                line(0.23f, 0.34f, 0.41f, 0.36f, accent, stroke * 0.8f); line(0.23f, 0.50f, 0.41f, 0.52f, accent, stroke * 0.8f)
+                line(0.59f, 0.36f, 0.77f, 0.34f, accent, stroke * 0.8f); line(0.59f, 0.52f, 0.77f, 0.50f, accent, stroke * 0.8f)
+                circle(0.50f, 0.16f, 0.055f, accent, filled = true)
+            }
+        }
+    }
+}
+
+/**
+ * تریگر بازشوندهٔ substantial: کارت بلند با آیکن، عنوان، توضیح کوتاه و
+ * فلش؛ در تنظیمات صفحه را پر و مرتب نگه می‌دارد و در بقیه صفحه‌ها هم
+ * همان زبان بصری را دارد. وضعیت باز بودن می‌تواند از بیرون کنترل شود تا
+ * در تنظیمات فقط یک بخش هم‌زمان باز بماند.
+ */
 @Composable
 private fun TriggerSection(
     title: String,
+    subtitle: String = "",
+    icon: String = "›",
     initiallyOpen: Boolean = false,
+    open: Boolean? = null,
+    onOpenChange: ((Boolean) -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
     val palette = LocalPalette.current
-    var open by remember { mutableStateOf(initiallyOpen) }
+    val bigUi = LocalBigUi.current
+    var internalOpen by rememberSaveable(title) { mutableStateOf(initiallyOpen) }
+    val isOpen = open ?: internalOpen
+    val toggle = {
+        val next = !isOpen
+        if (open == null) internalOpen = next
+        onOpenChange?.invoke(next)
+    }
+    val buttonHaptic = rememberButtonHaptic(KeySound.TRIGGER)
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val shape = RoundedCornerShape(18.dp)
+    val cardHeight = if (bigUi) 82.dp else 70.dp
+    val lip = if (isOpen) PrimaryLip else palette.softBorder
     Column(modifier = Modifier.fillMaxWidth()) {
-        TactileButton(
-            text = title + if (open) " ▲" else " ▼",
-            background = if (open) PrimaryBg else palette.softBg,
-            lip = if (open) PrimaryLip else palette.softBorder,
-            textColor = if (open) Color.White else palette.softText,
-            onClick = { open = !open },
-            modifier = Modifier.fillMaxWidth(),
-            height = 44.dp, radius = 12.dp, fontSize = 13f,
-            shadowDepth = 3.dp, pressDepth = 2.dp
-        )
-        AnimatedVisibility(visible = open) {
-            Column(modifier = Modifier.fillMaxWidth().padding(top = 7.dp)) { content() }
+        Box(modifier = Modifier.fillMaxWidth().height(cardHeight + 5.dp)) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(cardHeight)
+                    .background(lip, shape)
+            )
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .offset(y = if (pressed) 3.dp else 0.dp)
+                    .fillMaxWidth()
+                    .height(cardHeight)
+                    .background(
+                        if (isOpen) {
+                            Brush.verticalGradient(listOf(NavyLight, PrimaryBg))
+                        } else {
+                            Brush.verticalGradient(listOf(palette.card, palette.softBg))
+                        },
+                        shape
+                    )
+                    .border(2.dp, lip, shape)
+                    .semantics {
+                        contentDescription = title
+                        role = Role.Button
+                        selected = isOpen
+                    }
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        onClickLabel = title
+                    ) {
+                        buttonHaptic(false)
+                        toggle()
+                    }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(if (bigUi) 50.dp else 46.dp)
+                        .background(if (isOpen) Gold else Navy, RoundedCornerShape(15.dp))
+                        .border(1.5.dp, if (isOpen) Color.White.copy(alpha = 0.55f) else Gold.copy(alpha = 0.65f), RoundedCornerShape(15.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    TriggerGraphicIcon(
+                        kind = icon,
+                        color = if (isOpen) NavyDeep else Gold,
+                        accent = if (isOpen) PrimaryBg else Color.White
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        title,
+                        fontSize = if (bigUi) 16.sp else 15.sp,
+                        fontWeight = FontWeight.Black,
+                        color = if (isOpen) Color.White else palette.ink,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
+                    if (subtitle.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            subtitle,
+                            fontSize = if (bigUi) 12.5.sp else 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isOpen) Color.White.copy(alpha = 0.82f) else palette.muted,
+                            maxLines = 2,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .background(
+                            if (isOpen) Gold else palette.softBg,
+                            CircleShape
+                        )
+                        .border(1.5.dp, if (isOpen) Gold else palette.softBorder, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        if (isOpen) "▲" else "▼",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Black,
+                        color = if (isOpen) NavyDeep else palette.softText,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+        AnimatedVisibility(visible = isOpen) {
+            Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { content() }
         }
     }
 }
@@ -1539,9 +1755,19 @@ private fun ResolverRow(
  * فقط درباره بخش خودش توضیح بدهد و تکراری نباشد.
  */
 @Composable
-private fun TipsCard(tips: List<String>) {
+private fun TipsCard(
+    tips: List<String>,
+    open: Boolean? = null,
+    onOpenChange: ((Boolean) -> Unit)? = null
+) {
     val palette = LocalPalette.current
-    TriggerSection(title = "راهنمای سریع") {
+    TriggerSection(
+        title = "راهنمای سریع",
+        subtitle = "نکته‌های همین صفحه، کوتاه و ساده",
+        icon = "tips",
+        open = open,
+        onOpenChange = onOpenChange
+    ) {
         PanelCard(modifier = Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 tips.forEach { tip ->
@@ -4177,14 +4403,30 @@ private fun SettingsScreen(
 ) {
     val palette = LocalPalette.current
     val context = LocalContext.current
+    // فقط یک بخش تنظیمات هم‌زمان باز است؛ انتخابش با چرخش صفحه هم می‌ماند.
+    var openSection by rememberSaveable { mutableStateOf("") }
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Text("تنظیمات", fontSize = 15.sp, fontWeight = FontWeight.Black, color = palette.ink)
-        Spacer(modifier = Modifier.height(8.dp))
+        Text("تنظیمات", fontSize = 17.sp, fontWeight = FontWeight.Black, color = palette.ink)
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            "هر بخش را بزن تا باز شود؛ بقیه خودشان بسته می‌شوند.",
+            fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.muted
+        )
+        Spacer(modifier = Modifier.height(11.dp))
 
+        TriggerSection(
+            title = "ظاهر، صدا و لرزش",
+            subtitle = when (themeMode) {
+                1 -> "روشن"
+                2 -> "تیره"
+                else -> "خودکار"
+            } + " · صدا " + if (soundEnabled) "روشن" else "خاموش",
+            icon = "appearance",
+            open = openSection == "appearance",
+            onOpenChange = { openSection = if (it) "appearance" else "" }
+        ) {
         PanelCard(modifier = Modifier.fillMaxWidth()) {
             Column {
-                Text("ظاهر برنامه", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = palette.ink)
-                Spacer(modifier = Modifier.height(7.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     val options = listOf("خودکار" to 0, "روشن" to 1, "تیره" to 2)
                     options.forEach { (title, mode) ->
@@ -4212,28 +4454,16 @@ private fun SettingsScreen(
                     color = palette.muted
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TactileButton(
+                TactileButton(
                         text = if (bigUi) "فونت و دکمه بزرگ: روشن" else "فونت و دکمه بزرگ: خاموش",
                         background = if (bigUi) PrimaryBg else palette.softBg,
                         lip = if (bigUi) PrimaryLip else palette.softBorder,
                         textColor = if (bigUi) Color.White else palette.softText,
                         onClick = { onBigUiChange(!bigUi) },
-                        modifier = Modifier.weight(1.4f),
+                        modifier = Modifier.fillMaxWidth(),
                         height = 44.dp, radius = 12.dp, fontSize = 13f,
                         shadowDepth = 3.dp, pressDepth = 2.dp
                     )
-                    TactileButton(
-                        text = "راهنمای شروع",
-                        background = palette.softBg,
-                        lip = palette.softBorder,
-                        textColor = palette.softText,
-                        onClick = onOpenGuide,
-                        modifier = Modifier.weight(1f),
-                        height = 44.dp, radius = 12.dp, fontSize = 13f,
-                        shadowDepth = 3.dp, pressDepth = 2.dp
-                    )
-                }
                 Spacer(modifier = Modifier.height(6.dp))
                 val rawHaptic = LocalHapticFeedback.current
                 TactileButton(
@@ -4310,25 +4540,19 @@ private fun SettingsScreen(
                 )
             }
         }
+        }
 
-        Spacer(modifier = Modifier.height(9.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
-        TriggerSection(title = "دامنه تونل (اختیاری)") {
+        TriggerSection(
+            title = "دامنه تونل (اختیاری)",
+            subtitle = if (tunnelDomain.isBlank()) "خالی است؛ اسکن عمومی انجام می‌شود" else "دامنه تنظیم شده و اسکن وابسته به آن است",
+            icon = "domain",
+            open = openSection == "domain",
+            onOpenChange = { openSection = if (it) "domain" else "" }
+        ) {
             PanelCard(modifier = Modifier.fillMaxWidth()) {
                 Column {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("دامنه تونل (اختیاری)", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = palette.ink)
-                    Text(
-                        "اختیاری",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.muted
-                    )
-                }
-                Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     "بیشتر کاربرها دامنه تونل ندارند؛ اگر نداری همین‌جا خالی بماند. اسکن بدون دامنه هم کامل و درست کار می‌کند و بهترین ریزالورها را پیدا می‌کند.",
                     fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.muted
@@ -4400,59 +4624,20 @@ private fun SettingsScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(9.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
+        TriggerSection(
+            title = "فهرست ریزالورها",
+            subtitle = (if (listUpdatedAt > 0) "به‌روز شده" else "داخلی") + " · ${fa(resolverCount)} ریزالور · $sourceLabel",
+            icon = "list",
+            open = openSection == "list",
+            onOpenChange = { openSection = if (it) "list" else "" }
+        ) {
         PanelCard(modifier = Modifier.fillMaxWidth()) {
             Column {
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        "فهرست ریزالورها",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = palette.ink
-                    )
-                    Text(
-                        if (listUpdatedAt > 0) "به‌روز ✓ (${fa(resolverCount)})" else "داخلی (${fa(resolverCount)})",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Black,
-                        color = palette.successText
-                    )
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        "درباره برنامه",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = palette.ink
-                    )
-                    Text(
-                        "نسخه ${fa(BuildConfig.VERSION_NAME)}",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.muted
-                    )
-                }
-                Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    "ساخته‌شده توسط $CreatorName",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = palette.muted
-                )
-                Spacer(modifier = Modifier.height(7.dp))
-                Text(
-                    "اگر کانفیگت دامنه تونل دارد از بخش «دامنه تونل (اختیاری)» واردش کن تا اسکن با همان دامنه انجام شود؛ بدون دامنه نتیجه عمومی است و برای DNSTT تضمینی نیست.",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = palette.muted
+                    if (listUpdatedAt > 0) "لیست به‌روز است؛ ${fa(resolverCount)} ریزالور آماده اسکن است." else "لیست داخلی برنامه فعال است؛ ${fa(resolverCount)} ریزالور آماده اسکن است.",
+                    fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.muted
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 TactileButton(
@@ -4476,25 +4661,25 @@ private fun SettingsScreen(
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     "لیست ریزالورها از پروژه findns (مجوز MIT) گرفته شده است.",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = palette.muted
+                    fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
                 )
             }
         }
+        }
 
-        Spacer(modifier = Modifier.height(9.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
-        TriggerSection(title = "بسته‌های آماده آفلاین") {
+        TriggerSection(
+            title = "بسته‌های آماده آفلاین",
+            subtitle = "همه رنج‌ها داخل برنامه؛ بدون اینترنت هم آماده است",
+            icon = "offline",
+            open = openSection == "offline",
+            onOpenChange = { openSection = if (it) "offline" else "" }
+        ) {
             PanelCard(modifier = Modifier.fillMaxWidth()) {
                 var selectedPackId by rememberSaveable { mutableStateOf("all") }
                 val selectedPack = offlinePacks.firstOrNull { it.id == selectedPackId }
                 Column {
-                    Text(
-                        "بسته‌های آماده آفلاین",
-                        fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = palette.ink
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         "همه رنج‌ها داخل خود برنامه‌اند؛ حتی اگر اینترنت ملی یا قطع باشد، بدون دانلود می‌توانی بسته انتخاب کنی یا از همه استفاده کنی. منبع فعلی: $sourceLabel (${fa(resolverCount)} ریزالور).",
                         fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
@@ -4600,17 +4785,18 @@ private fun SettingsScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(9.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
-        TriggerSection(title = "وارد کردن لیست ریزالور") {
+        TriggerSection(
+            title = "وارد کردن لیست ریزالور",
+            subtitle = if (customCount > 0) "لیست خودت فعال است · ${fa(customCount)} ریزالور" else "آی‌پی، رنج، فایل یا نشانی اینترنتی",
+            icon = "import",
+            open = openSection == "import",
+            onOpenChange = { openSection = if (it) "import" else "" }
+        ) {
         PanelCard(modifier = Modifier.fillMaxWidth()) {
                     var importText by rememberSaveable { mutableStateOf("") }
                     Column {
-                        Text(
-                            "وارد کردن لیست ریزالور",
-                            fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = palette.ink
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             if (customCount > 0) {
                                 "الان لیست خودت فعال است: ${fa(customCount)} ریزالور."
@@ -4707,15 +4893,16 @@ private fun SettingsScreen(
                 }
         }
 
-        Spacer(modifier = Modifier.height(9.dp))
-        TriggerSection(title = "پشتیبان تاریخچه و علاقه‌مندی‌ها") {
+        Spacer(modifier = Modifier.height(10.dp))
+        TriggerSection(
+            title = "پشتیبان تاریخچه و علاقه‌مندی‌ها",
+            subtitle = "گرفتن و برگرداندن همه داده‌هایت با یک فایل",
+            icon = "backup",
+            open = openSection == "backup",
+            onOpenChange = { openSection = if (it) "backup" else "" }
+        ) {
         PanelCard(modifier = Modifier.fillMaxWidth()) {
                     Column {
-                        Text(
-                            "پشتیبان تاریخچه و علاقه‌مندی‌ها",
-                            fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = palette.ink
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             "یک فایل پشتیبان بگیر و نگه دار؛ با همان فایل همه‌چیز برمی‌گردد.",
                             fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
@@ -4745,9 +4932,11 @@ private fun SettingsScreen(
                     }
                 }
         }
-        Spacer(modifier = Modifier.height(9.dp))
+        Spacer(modifier = Modifier.height(10.dp))
         TipsCard(
-            listOf(
+            open = openSection == "tips",
+            onOpenChange = { openSection = if (it) "tips" else "" },
+            tips = listOf(
                 "ظاهر برنامه را خودکار، روشن یا تیره کن؛ «فونت و دکمه بزرگ» خواندن و زدن را راحت‌تر می‌کند.",
                 "دامنه تونل اختیاری است و بیشتر کاربرها ندارند؛ خالی بماند اسکن عمومی کار می‌کند. اگر کانفیگت دامنه داده همان را بچسبان تا تست وابسته به دامنه‌ات شود، نه دامنه‌هایی مثل google.com.",
                 "اگر اینترنت قطع یا ملی است، از «بسته‌های آماده آفلاین» استفاده کن؛ همه رنج‌ها داخل برنامه‌اند و می‌توانی فقط یک بسته را اسکن کنی یا با لیست فعلی ترکیبش کنی. آخرین اسکن و علاقه‌مندی‌ها هم منبع آماده‌اند.",
@@ -4755,6 +4944,43 @@ private fun SettingsScreen(
                 "از تاریخچه و علاقه‌مندی‌ها پشتیبان بگیر تا با عوض کردن گوشی برشان گردانی؛ «راهنمای شروع» هم آموزش اولین اجرا را دوباره نشان می‌دهد."
             )
         )
-        Spacer(modifier = Modifier.weight(1f))
+        Spacer(modifier = Modifier.height(10.dp))
+        TriggerSection(
+            title = "راهنما و درباره برنامه",
+            subtitle = "نسخه ${fa(BuildConfig.VERSION_NAME)} · ساخته $CreatorName",
+            icon = "about",
+            open = openSection == "about",
+            onOpenChange = { openSection = if (it) "about" else "" }
+        ) {
+            PanelCard(modifier = Modifier.fillMaxWidth()) {
+                Column {
+                    Text(
+                        "DNS Hunter نسخه ${fa(BuildConfig.VERSION_NAME)}",
+                        fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = palette.ink
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        "ساخته‌شده توسط $CreatorName",
+                        fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = palette.muted
+                    )
+                    Spacer(modifier = Modifier.height(7.dp))
+                    Text(
+                        "اگر کانفیگت دامنه تونل دارد از بخش «دامنه تونل (اختیاری)» واردش کن تا اسکن با همان دامنه انجام شود؛ بدون دامنه نتیجه عمومی است و برای DNSTT تضمینی نیست.",
+                        fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    TactileButton(
+                        text = "راهنمای شروع",
+                        background = PrimaryBg,
+                        lip = PrimaryLip,
+                        onClick = onOpenGuide,
+                        modifier = Modifier.fillMaxWidth(),
+                        height = 44.dp, radius = 12.dp, fontSize = 13f,
+                        shadowDepth = 3.dp, pressDepth = 2.dp
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(12.dp))
     }
 }
