@@ -2360,20 +2360,29 @@ private fun GuideDialog(onClose: () -> Unit) {
 // خودش به بالا برگشت یا دکمه «برگرد بالا» را زد، دوباره دنبال‌کردن فعال می‌شود.
 private class FollowTopState(val listState: LazyListState) {
     var follow by mutableStateOf(true)
+
+    // فقط وقتی واقعاً از بالای لیست دور شده‌ایم true است؛ کشیدن انگشت
+    // بالای لیست (overscroll) آن را true نمی‌کند و دکمه «برگرد بالا» نمی‌آید.
+    var awayFromTop by mutableStateOf(false)
 }
 
 @Composable
 private fun rememberFollowTop(active: Boolean, topKey: Any?, count: Int): FollowTopState {
     val holder = remember { FollowTopState(LazyListState()) }
     val dragged by holder.listState.interactionSource.collectIsDraggedAsState()
-    LaunchedEffect(dragged) {
-        if (dragged) holder.follow = false
-    }
     LaunchedEffect(holder.listState) {
         snapshotFlow {
-            holder.listState.firstVisibleItemIndex == 0 &&
-                holder.listState.firstVisibleItemScrollOffset == 0
-        }.collect { atTop -> if (atTop) holder.follow = true }
+            holder.listState.firstVisibleItemIndex > 0 ||
+                holder.listState.firstVisibleItemScrollOffset > 80
+        }.collect { away ->
+            holder.awayFromTop = away
+            if (!away) holder.follow = true
+        }
+    }
+    // دنبال‌کردن فقط وقتی قطع می‌شود که کاربر واقعاً لیست را از بالا دور کرده
+    // باشد؛ لمس یا کشیدن بالای لیست به‌تنهایی آن را قطع نمی‌کند.
+    LaunchedEffect(dragged, holder.awayFromTop) {
+        if (dragged && holder.awayFromTop) holder.follow = false
     }
     LaunchedEffect(active) {
         if (active) holder.follow = true
@@ -2642,7 +2651,7 @@ private fun ScanScreen(
                         fontWeight = FontWeight.ExtraBold,
                         color = palette.successText
                     )
-                    if (!liveList.follow && liveResults.isNotEmpty()) {
+                    if (!liveList.follow && liveList.awayFromTop && liveResults.isNotEmpty()) {
                         TactileButton(
                             text = "برگرد بالا ↑",
                             background = palette.softBg,
@@ -2888,7 +2897,7 @@ private fun ResultsScreen(
                 fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted,
                 modifier = Modifier.weight(1f)
             )
-            if (scanning && !resultsList.follow && filtered.isNotEmpty()) {
+            if (scanning && !resultsList.follow && resultsList.awayFromTop && filtered.isNotEmpty()) {
                 TactileButton(
                     text = "برگرد بالا ↑",
                     background = palette.softBg,
