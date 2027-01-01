@@ -48,12 +48,25 @@ data class ResolverResult(
     /** پینگ واقعی تا دامنه تونل؛ منفی یعنی اندازه گرفته نشده. */
     val domainPingMs: Long = -1,
     /** مرحله ۱ پیدا شده ولی هنوز تست عمیق و امتیاز ندارد. */
-    val pending: Boolean = false
+    val pending: Boolean = false,
+    /** فقط در مرحله سخت‌گیرانه دامنه‌ای اندازه گرفته می‌شود. */
+    val stableOk: Boolean = false,
+    /** درصد پاسخ‌های گم‌شده در تست سخت؛ منفی یعنی اندازه گرفته نشده. */
+    val lossPercent: Int = -1,
+    /** نوسان زمان پاسخ در تست سخت؛ منفی یعنی اندازه گرفته نشده. */
+    val jitterMs: Long = -1,
+    val strictPassed: Int = 0,
+    val strictTotal: Int = 0
 ) {
+    /** بدون دامنه تونل، مرحله سخت‌گیرانه اصلاً اجرا نشده است. */
+    val strictSkipped: Boolean
+        get() = !pending && domainProbesTotal == 0 && strictTotal == 0
+
     val quality: String
         get() = when {
-            score >= 80 -> "عالی"
-            score >= 60 -> "خوب"
+            strictSkipped -> "پاسخ‌دهنده"
+            domainOk && score >= 85 && nxdomainOk && ednsOk && longNameOk && txtOk && stableOk -> "عالی"
+            domainOk && score >= 65 -> "خوب"
             else -> "متوسط"
         }
 }
@@ -62,7 +75,9 @@ data class ScanOutcome(
     val results: List<ResolverResult>,
     val hijackedCount: Int,
     /** کاربر زودتر پایان داده و فقط پیدا‌شده‌های تا همان لحظه آمده‌اند. */
-    val partial: Boolean = false
+    val partial: Boolean = false,
+    /** دامنه تونل وارد نشده، پس مرحله سخت‌گیرانه رد شده است. */
+    val strictSkipped: Boolean = false
 )
 
 /** وضعیت ساده شبکه قبل از اسکن؛ جزئیات تخصصی فقط داخل تریگر اختیاری می‌آید. */
@@ -82,11 +97,14 @@ data class FamousDns(val name: String, val ip: String, val result: ResolverResul
 data class ResolverAnswerDetail(val lines: List<String>)
 
 /**
- * اسکن دومرحله‌ای:
+ * اسکن:
  * مرحله ۱ روی کل لیست: زنده بودن، درستی جواب و پینگ.
- * مرحله ۲ فقط روی سالم‌ها: NXDOMAIN و تشخیص هایجک، EDNS با بافر ۱۲۳۲،
- * نام بلند شبیه ترافیک تونل و عبور TXT؛ بعد امتیاز ۰ تا ۱۰۰.
- * ایده تست‌ها از findns و StormDNS (مجوز MIT) گرفته شده است.
+ * مرحله ۲ سخت‌گیرانه فقط وقتی دامنه تونل وارد شده باشد: NXDOMAIN و
+ * تشخیص هایجک، EDNS، نام‌های بلند، عبور TXT/NULL، پایداری و افت پاسخ،
+ * و پروب‌های رمزگذاری‌شده زیر همان دامنه. بدون دامنه این مرحله رد
+ * می‌شود و نتیجه فقط «پاسخ‌دهنده» است، نه تأییدشده برای تونل.
+ * ایده سخت‌گیری و رتبه‌بندی از findns و StormDNS (MIT) و در حد ایده از
+ * Unbar (GPL؛ بدون کپی کد) گرفته شده است.
  * ریزالوری که برای دامنه ناموجود آی‌پی جعلی بدهد هایجک‌کننده است و
  * هرگز وارد لیست خوب نمی‌شود.
  */
@@ -564,7 +582,12 @@ object DnsScanner {
             async(Dispatchers.IO) {
                 val first = query(ip, TEST_DOMAIN, TYPE_A, EDNS_SIZE, 1800, sockets, cancelled)
                 val result = if (first != null && first.rcode == RCODE_NOERROR && first.hasA && !first.truncated) {
-                    deepTest(ip, first.pingMs, nonce, sockets, cancelled, tunnelDomain)
+                    if (tunnelDomain == null) {
+                        // بدون دامنه، مرحله سخت‌گیرانه رد می‌شود.
+                        ResolverResult(ip = ip, pingMs = first.pingMs, score = basicScore(first.pingMs))
+                    } else {
+                        deepTest(ip, first.pingMs, nonce, sockets, cancelled, tunnelDomain)
+                    }
                 } else {
                     null
                 }
@@ -572,7 +595,10 @@ object DnsScanner {
             }
         }.awaitAll().sortedWith(
             compareByDescending<FamousDns> { it.result?.domainOk == true }
+                .thenByDescending { it.result?.domainProbesPassed ?: -1 }
                 .thenByDescending { it.result?.score ?: -1 }
+                .thenBy { it.result?.lossPercent?.takeIf { loss -> loss >= 0 } ?: Int.MAX_VALUE }
+                .thenBy { it.result?.jitterMs?.takeIf { jitter -> jitter >= 0 } ?: Long.MAX_VALUE }
                 .thenBy { it.result?.pingMs ?: Long.MAX_VALUE }
         )
     }
@@ -754,7 +780,26 @@ object DnsScanner {
                 else -> aliveAll
             }
 
-            // مرحله ۲: تست‌های سازگاری با تونل فقط روی سالم‌ها
+            val strictDomain = tunnelDomain?.let { effectiveTunnelDomain(it) }
+            if (strictDomain == null) {
+                // دامنه تونل وارد نشده؛ مرحله سخت‌گیرانه رد می‌شود و
+                // نتیجه‌ها فقط پاسخ‌دهنده‌اند، نه تأییدشده برای تونل.
+                val basic = aliveScoped
+                    .map { (ip, ping) ->
+                        ResolverResult(ip = ip, pingMs = ping, score = basicScore(ping))
+                    }
+                    .sortedWith(compareBy<ResolverResult> { it.pingMs }.thenByDescending { it.score })
+                basic.forEach(onFound)
+                onProgress(2, basic.size, basic.size, basic.size)
+                return ScanOutcome(
+                    results = basic,
+                    hijackedCount = 0,
+                    partial = finishAtStage.get() != 0 || skippedStageOne.get() > 0,
+                    strictSkipped = true
+                )
+            }
+
+            // مرحله ۲ سخت‌گیرانه: فقط با دامنه تونل و فقط روی سالم‌ها.
             val deepTotal = aliveScoped.size
             val deepChecked = AtomicInteger(0)
             val goodCount = AtomicInteger(0)
@@ -775,7 +820,7 @@ object DnsScanner {
                                 )
                                 return@withPermit null
                             }
-                            val result = deepTest(ip, ping, nonce, activeSockets, cancelled, tunnelDomain, finishAtStage)
+                            val result = deepTest(ip, ping, nonce, activeSockets, cancelled, strictDomain, finishAtStage)
                             if (result == null && finishAtStage.get() != 2) hijackedCount.incrementAndGet()
                             val doneCount = deepChecked.incrementAndGet()
                             if (result != null) {
@@ -792,7 +837,11 @@ object DnsScanner {
             // با دامنه تونل، تأییدشده‌های همان دامنه اول می‌آیند.
             val sorted = results.sortedWith(
                 compareByDescending<ResolverResult> { it.domainOk }
+                    .thenByDescending { it.domainProbesPassed }
+                    .thenByDescending { it.strictPassed }
                     .thenByDescending { it.score }
+                    .thenBy { it.lossPercent.takeIf { loss -> loss >= 0 } ?: Int.MAX_VALUE }
+                    .thenBy { it.jitterMs.takeIf { jitter -> jitter >= 0 } ?: Long.MAX_VALUE }
                     .thenBy { if (it.domainPingMs >= 0) it.domainPingMs else it.pingMs }
             )
             return ScanOutcome(
@@ -837,6 +886,24 @@ object DnsScanner {
         finishAtStage: AtomicInteger = AtomicInteger(0)
     ): ResolverResult? {
         fun shouldStop() = cancelled.get() || finishAtStage.get() == 2
+        val domain = tunnelDomain?.let { effectiveTunnelDomain(it) } ?: return ResolverResult(
+            ip = ip,
+            pingMs = stageOnePingMs,
+            score = basicScore(stageOnePingMs)
+        )
+
+        val probePings = mutableListOf<Long>()
+        var answered = 0
+        var attempted = 0
+        fun record(response: DnsResponse?, valid: Boolean): Boolean {
+            attempted++
+            if (response != null && !response.truncated) {
+                answered++
+                probePings.add(response.pingMs)
+            }
+            return valid
+        }
+
         // ۱) NXDOMAIN سالم: دامنه ناموجود باید NXDOMAIN بدهد، نه آی‌پی جعلی.
         val nx = retryQuery(
             ip, "nx-$nonce.$TEST_DOMAIN", TYPE_A, null,
@@ -845,80 +912,126 @@ object DnsScanner {
         if (shouldStop()) return null
         val hijacked = nx != null && nx.rcode == RCODE_NOERROR && (nx.hasA || nx.hasCname)
         if (hijacked) return null
-        val nxdomainOk = nx != null && nx.rcode == RCODE_NXDOMAIN && !nx.hasA
+        val nxdomainOk = record(
+            nx,
+            nx != null && nx.rcode == RCODE_NXDOMAIN && !nx.hasA && !nx.hasCname && !nx.truncated
+        )
 
-        // ۲) EDNS: جواب باید رکورد OPT با بافر بزرگ داشته باشد.
+        // ۲) EDNS در دو اندازه؛ پاسخ بزرگ برای تونل لازم است.
         val edns = retryQuery(
             ip, TEST_DOMAIN, TYPE_A, EDNS_SIZE,
             activeSockets, cancelled, finishAtStage
         )
         if (shouldStop()) return null
-        val ednsOk = edns != null && edns.rcode == RCODE_NOERROR &&
-            edns.hasA && edns.hasOpt && !edns.truncated
-
-        // ۳) نام بلند شبیه ترافیک تونل: دو برچسب بلند تصادفی.
-        val longLabel = (nonce + nonce + nonce + nonce).take(45)
-        val longName = retryQuery(
-            ip, "$longLabel.$longLabel.$TEST_DOMAIN", TYPE_A, null,
+        val edns1232Ok = record(
+            edns,
+            edns != null && edns.rcode == RCODE_NOERROR && edns.hasA && edns.hasOpt && !edns.truncated
+        )
+        val ednsLarge = retryQuery(
+            ip, TEST_DOMAIN, TYPE_TXT, 2048,
             activeSockets, cancelled, finishAtStage
         )
         if (shouldStop()) return null
-        // قبول نام بلند یعنی جواب معتبر DNS برگردد (NXDOMAIN یا جواب عادی)،
-        // نه تایم‌اوت و نه خطای فرمت.
-        if (longName != null && longName.rcode == RCODE_NOERROR && longName.hasA) return null
-        val longNameOk = longName != null && !longName.truncated && longName.rcode == RCODE_NXDOMAIN
+        val edns2048Ok = record(
+            ednsLarge,
+            ednsLarge != null && ednsLarge.rcode == RCODE_NOERROR && ednsLarge.optSize >= EDNS_SIZE && !ednsLarge.truncated
+        )
+        val ednsOk = edns1232Ok && edns2048Ok
 
-        // ۴) عبور TXT: برای تونل‌هایی که با رکورد TXT کار می‌کنند.
+        // ۳) دو نام بسیار بلند شبیه ترافیک رمزگذاری‌شده تونل، با TXT و NULL.
+        val longLabel = encodedLabel("$nonce-$ip", 45)
+        val longNameTxt = retryQuery(
+            ip, "$longLabel.$longLabel.$longLabel.$TEST_DOMAIN", TYPE_TXT, EDNS_SIZE,
+            activeSockets, cancelled, finishAtStage
+        )
+        if (shouldStop()) return null
+        if (longNameTxt != null && longNameTxt.rcode == RCODE_NOERROR && (longNameTxt.hasA || longNameTxt.hasCname)) return null
+        val longTxtOk = record(
+            longNameTxt,
+            longNameTxt != null && !longNameTxt.truncated && longNameTxt.rcode == RCODE_NXDOMAIN
+        )
+        val longLabel2 = encodedLabel("$nonce-long-$ip", 45)
+        val longNameNull = retryQuery(
+            ip, "$longLabel2.$longLabel2.$longLabel2.$TEST_DOMAIN", TYPE_NULL, EDNS_SIZE,
+            activeSockets, cancelled, finishAtStage
+        )
+        if (shouldStop()) return null
+        if (longNameNull != null && longNameNull.rcode == RCODE_NOERROR && (longNameNull.hasA || longNameNull.hasCname)) return null
+        val longNullOk = record(
+            longNameNull,
+            longNameNull != null && !longNameNull.truncated && longNameNull.rcode == RCODE_NXDOMAIN
+        )
+        val longNameOk = longTxtOk && longNullOk
+
+        // ۴) عبور TXT واقعی و تکرارش؛ یک جواب اتفاقی کافی نیست.
         val txt = retryQuery(
             ip, TEST_DOMAIN, TYPE_TXT, EDNS_SIZE,
             activeSockets, cancelled, finishAtStage
         )
         if (shouldStop()) return null
-        val txtOk = txt != null && txt.rcode == RCODE_NOERROR && txt.hasTxt
+        val txtFirstOk = record(
+            txt,
+            txt != null && txt.rcode == RCODE_NOERROR && txt.hasTxt && !txt.truncated
+        )
+        val txtRepeat = retryQuery(
+            ip, TEST_DOMAIN, TYPE_TXT, 512,
+            activeSockets, cancelled, finishAtStage
+        )
+        if (shouldStop()) return null
+        val txtRepeatOk = record(
+            txtRepeat,
+            txtRepeat != null && txtRepeat.rcode == RCODE_NOERROR && txtRepeat.hasTxt && !txtRepeat.truncated
+        )
+        val txtOk = txtFirstOk && txtRepeatOk
 
-        // ۵) تست وابسته به دامنه تونل: برای DNSTT پینگ عمومی کافی نیست؛
-        // ریزالور باید پرسش‌های رمزگذاری‌شده زیر دامنه خود کاربر را تا
-        // سرور همان دامنه برساند و جواب واقعی برگرداند.
-        var domainOk = false
-        var domainProbesPassed = 0
-        var domainProbesTotal = 0
-        var domainPingMs = -1L
-        var domainScore = 0
-        val cleanDomain = tunnelDomain?.let { cleanDomain(it) }
-        val hasDomain = !cleanDomain.isNullOrEmpty() &&
-            isValidDomain(cleanDomain) && !isPublicDomain(cleanDomain)
-        if (hasDomain) {
-            val domain = cleanDomain!!
-            val probe = domainProbe(ip, domain, nonce, activeSockets, cancelled, finishAtStage)
-            if (shouldStop()) return null
-            domainOk = probe.confirmed
-            domainProbesPassed = probe.passed
-            domainProbesTotal = probe.total
-            domainPingMs = probe.medianPingMs
-            domainScore = probe.score
-        }
+        // ۵) تکرار A برای پایداری؛ رتبه با میانه و نوسان است، نه بهترین اتفاقی.
+        val repeatA = retryQuery(
+            ip, TEST_DOMAIN, TYPE_A, 512,
+            activeSockets, cancelled, finishAtStage
+        )
+        if (shouldStop()) return null
+        val repeatAOk = record(
+            repeatA,
+            repeatA != null && repeatA.rcode == RCODE_NOERROR && repeatA.hasA && !repeatA.truncated
+        )
 
-        val bestPing = listOfNotNull(stageOnePingMs, edns?.pingMs).min()
-        val genericScore = scoreOf(bestPing, nxdomainOk, ednsOk, longNameOk, txtOk)
-        // با دامنه، بیشتر امتیاز از تست همان دامنه می‌آید؛ بدون دامنه
-        // امتیاز عمومی سر جایش است و ادعای تأیید دامنه‌ای نداریم.
-        var score = if (hasDomain) {
-            (genericScore * 0.45 + domainScore * 0.55).toInt().coerceIn(0, 100)
-        } else genericScore
-        if (!nxdomainOk) score = minOf(score, 59)
-        if (hasDomain && !domainOk) score = minOf(score, 59)
+        val sortedPings = probePings.sorted()
+        val medianPing = if (sortedPings.isEmpty()) stageOnePingMs else sortedPings[sortedPings.size / 2]
+        val jitterMs = if (sortedPings.size < 2) -1L else sortedPings.last() - sortedPings.first()
+        val lossPercent = if (attempted == 0) 100 else ((attempted - answered) * 100 / attempted)
+        val stableOk = repeatAOk && answered >= attempted - 1 && lossPercent <= 15 &&
+            (jitterMs < 0 || jitterMs <= maxOf(120L, medianPing))
+        val strictChecks = listOf(nxdomainOk, ednsOk, longNameOk, txtOk, stableOk)
+        val strictPassed = strictChecks.count { it }
+        val strictTotal = strictChecks.size
+
+        // ۶) تست وابسته به دامنه تونل؛ پینگ عمومی برای DNSTT/Soar کافی نیست.
+        val probe = domainProbe(ip, domain, nonce, activeSockets, cancelled, finishAtStage)
+        if (shouldStop()) return null
+
+        val genericScore = scoreOf(medianPing, nxdomainOk, ednsOk, longNameOk, txtOk, stableOk, lossPercent, jitterMs)
+        var score = (genericScore * 0.40 + probe.score * 0.60).toInt().coerceIn(0, 100)
+        if (!nxdomainOk) score = minOf(score, 49)
+        if (!stableOk) score = minOf(score, 64)
+        if (!longNameOk || !txtOk) score = minOf(score, 74)
+        if (!probe.confirmed) score = minOf(score, 59)
         return ResolverResult(
             ip = ip,
-            pingMs = bestPing,
+            pingMs = medianPing,
             score = score,
             nxdomainOk = nxdomainOk,
             ednsOk = ednsOk,
             longNameOk = longNameOk,
             txtOk = txtOk,
-            domainOk = domainOk,
-            domainProbesPassed = domainProbesPassed,
-            domainProbesTotal = domainProbesTotal,
-            domainPingMs = domainPingMs
+            domainOk = probe.confirmed,
+            domainProbesPassed = probe.passed,
+            domainProbesTotal = probe.total,
+            domainPingMs = probe.medianPingMs,
+            stableOk = stableOk,
+            lossPercent = lossPercent,
+            jitterMs = jitterMs,
+            strictPassed = strictPassed,
+            strictTotal = strictTotal
         )
     }
 
@@ -943,25 +1056,29 @@ object DnsScanner {
     }
 
     private fun encodedName(domain: String, seed: String): String {
-        // دو برچسب بلند؛ اگر دامنه خودش بلند است کوتاه‌تر می‌شوند تا
+        // سه برچسب بلند؛ اگر دامنه خودش بلند است کوتاه‌تر می‌شوند تا
         // کل نام از سقف DNS رد نشود.
-        val room = (250 - domain.length).coerceIn(10, 100)
-        val first = room / 2
-        val second = room - first
-        return "${encodedLabel(seed, first)}.${encodedLabel(seed + "x", second)}.$domain"
+        val room = (250 - domain.length).coerceIn(12, 135)
+        val first = room / 3
+        val second = room / 3
+        val third = room - first - second
+        return "${encodedLabel(seed, first)}.${encodedLabel(seed + "x", second)}.${encodedLabel(seed + "y", third)}.$domain"
     }
 
     /**
-     * تست واقعی مسیر دامنه تونل از یک ریزالور:
-     * ۱ و ۲) NS و SOA خود دامنه باید از مسیر واگذاری برگردند؛
-     * ۳ تا ۶) چند پرسش رمزگذاری‌شده بلند زیر دامنه با TXT و NULL و A
-     * و اندازه‌های EDNS متفاوت. «تأییدشده» فقط وقتی است که مسیر دامنه
-     * سالم باشد و دست‌کم دو پرسش رمزگذاری‌شده جواب معتبر بگیرند و
-     * دست‌کم یکی نشانه واقعی سرور دامنه داشته باشد: رکورد TXT/NULL در
-     * جواب، یا SOA خود دامنه در بخش مرجع. جواب جعلیِ آی‌پی برای نام
-     * رمزگذاری‌شده نشانه خوبی نیست و قبول نمی‌شود.
-     * این دست‌دادن کامل DNSTT نیست؛ بدون کلید تونل ممکن نیست.
+     * تست سخت مسیر دامنه تونل از یک ریزالور:
+     * NS و SOA هر دو باید واقعی برگردند و از هشت پرسش رمزگذاری‌شده بلند
+     * زیر دامنه، دست‌کم شش پاسخ معتبر از مسیر زون و چهار رکورد واقعی
+     * TXT/NULL لازم است. NXDOMAIN یا SOA به‌تنهایی تأیید نیست و آی‌پی
+     * جعلی برای نام رمزگذاری‌شده رد می‌شود.
+     * این دست‌دادن کامل DNSTT/Soar نیست؛ بدون کلید تونل ممکن نیست.
      */
+    private fun ownerCoversDomain(owner: String?, domain: String): Boolean {
+        val cleanOwner = owner?.lowercase()?.trimEnd('.') ?: return false
+        val cleanDomain = domain.lowercase().trimEnd('.')
+        return cleanOwner == cleanDomain || cleanDomain.endsWith(".$cleanOwner")
+    }
+
     private fun domainProbe(
         ip: String,
         domain: String,
@@ -972,8 +1089,7 @@ object DnsScanner {
     ): DomainProbe {
         fun shouldStop() = cancelled.get() || finishAtStage.get() == 2
         val pings = mutableListOf<Long>()
-        var passed = 0
-        val total = 6
+        val total = 10
 
         fun ask(name: String, type: Int, edns: Int?): DnsResponse? {
             if (shouldStop()) return null
@@ -982,69 +1098,63 @@ object DnsScanner {
             return response
         }
 
-        // مسیر واگذاری دامنه: NS و SOA باید واقعی برگردند.
         val ns = ask(domain, TYPE_NS, EDNS_SIZE)
         val nsOk = ns != null && !ns.truncated &&
-            ns.rcode == RCODE_NOERROR && ns.hasNs && ns.nsOwner.equals(domain, true)
-        if (nsOk) passed++
+            ns.rcode == RCODE_NOERROR && ns.hasNs && ownerCoversDomain(ns.nsOwner, domain)
         val soa = ask(domain, TYPE_SOA, EDNS_SIZE)
         val soaOk = soa != null && !soa.truncated &&
-            soa.rcode == RCODE_NOERROR && soa.hasSoa && soa.soaOwner.equals(domain, true)
-        if (soaOk) passed++
-        val apexOk = nsOk || soaOk
+            soa.rcode == RCODE_NOERROR && soa.hasSoa && ownerCoversDomain(soa.soaOwner, domain)
 
-        // پرسش‌های رمزگذاری‌شده زیر دامنه، هرکدام نام تازه تا کش دخالت نکند.
         data class Encoded(val response: DnsResponse?, val type: Int)
         val encoded = listOf(
             Encoded(ask(encodedName(domain, "$nonce-a-$ip"), TYPE_TXT, EDNS_SIZE), TYPE_TXT),
             Encoded(ask(encodedName(domain, "$nonce-b-$ip"), TYPE_NULL, EDNS_SIZE), TYPE_NULL),
             Encoded(ask(encodedName(domain, "$nonce-c-$ip"), TYPE_TXT, 2048), TYPE_TXT),
-            Encoded(ask(encodedName(domain, "$nonce-d-$ip"), TYPE_A, EDNS_SIZE), TYPE_A)
+            Encoded(ask(encodedName(domain, "$nonce-d-$ip"), TYPE_NULL, 512), TYPE_NULL),
+            Encoded(ask(encodedName(domain, "$nonce-e-$ip"), TYPE_TXT, 512), TYPE_TXT),
+            Encoded(ask(encodedName(domain, "$nonce-f-$ip"), TYPE_A, EDNS_SIZE), TYPE_A),
+            Encoded(ask(encodedName(domain, "$nonce-g-$ip"), TYPE_TXT, EDNS_SIZE), TYPE_TXT),
+            Encoded(ask(encodedName(domain, "$nonce-h-$ip"), TYPE_NULL, 2048), TYPE_NULL)
         )
 
-        var encodedOk = 0
+        var accepted = 0
         var strong = 0
         encoded.forEach { (response, type) ->
             if (response == null || response.truncated) return@forEach
-            if (response.rcode != RCODE_NOERROR && response.rcode != RCODE_NXDOMAIN) {
-                return@forEach
-            }
-            // آی‌پی جعلی برای نام رمزگذاری‌شده یعنی جواب از سرور دامنه
-            // نیامده؛ مگر اینکه نشانه مرجع خود دامنه هم همراهش باشد.
+            if (response.rcode != RCODE_NOERROR && response.rcode != RCODE_NXDOMAIN) return@forEach
             val soaOwner = response.soaOwner?.lowercase()
             val fromDomainZone = soaOwner != null &&
                 (domain == soaOwner || domain.endsWith(".$soaOwner"))
-            val forgedA = type == TYPE_A && response.rcode == RCODE_NOERROR &&
-                response.hasA && !fromDomainZone
+            val forgedA = response.rcode == RCODE_NOERROR &&
+                (response.hasA || response.hasCname) && !fromDomainZone
             if (forgedA) return@forEach
-            encodedOk++
             val hasTunnelRecord =
                 (type == TYPE_TXT && response.hasTxt) ||
                     (type == TYPE_NULL && response.hasNull)
-            // NXDOMAIN+SOA فقط رسیدن به زون را نشان می‌دهد، نه تونل را؛
-            // تأیید فقط با رکورد واقعی TXT/NULL روی نام رمزگذاری‌شده است.
-            if (hasTunnelRecord) { strong++; passed++; pings.add(response.pingMs) }
+            // پاسخ معتبر زون یعنی یا رکورد واقعی تونل آمده، یا NXDOMAIN
+            // همراه SOA خود دامنه؛ پاسخ خالیِ بی‌نشانه قبول نیست.
+            if (!hasTunnelRecord && !(response.rcode == RCODE_NXDOMAIN && fromDomainZone)) return@forEach
+            accepted++
+            if (hasTunnelRecord) strong++
         }
 
-        val confirmed = apexOk && strong >= 2
+        val passed = (if (nsOk) 1 else 0) + (if (soaOk) 1 else 0) + accepted
+        val confirmed = nsOk && soaOk && accepted >= 6 && strong >= 4
         val medianPing = if (pings.isEmpty()) -1L else pings.sorted()[pings.size / 2]
-        // امتیاز دامنه‌ای: مسیر دامنه ۲۵، پرسش‌های رمزگذاری‌شده ۴۰،
-        // نشانه واقعی سرور دامنه ۲۰، سرعت رسیدن به دامنه ۱۵.
         var score = 0
-        if (nsOk) score += 13
-        if (soaOk) score += 12
-        score += encodedOk * 10
-        if (strong >= 1) score += 8
-        if (strong >= 2) score += 12
+        if (nsOk) score += 10
+        if (soaOk) score += 10
+        score += accepted * 4
+        score += minOf(strong, 6) * 6
         score += when {
-            medianPing in 0..80 -> 15
-            medianPing in 81..200 -> 11
-            medianPing in 201..450 -> 7
-            medianPing in 451..900 -> 4
-            medianPing > 900 -> 2
+            medianPing in 0..80 -> 12
+            medianPing in 81..200 -> 9
+            medianPing in 201..450 -> 6
+            medianPing in 451..900 -> 3
+            medianPing > 900 -> 1
             else -> 0
         }
-        if (!confirmed) score = minOf(score, 55)
+        if (!confirmed) score = minOf(score, 49)
         return DomainProbe(
             confirmed = confirmed,
             passed = passed,
@@ -1054,30 +1164,56 @@ object DnsScanner {
         )
     }
 
+    /** امتیاز پایه بدون دامنه؛ سقفش پایین است چون تست سخت رد شده. */
+    private fun basicScore(pingMs: Long): Int = when {
+        pingMs <= 50 -> 59
+        pingMs <= 100 -> 55
+        pingMs <= 200 -> 50
+        pingMs <= 400 -> 44
+        pingMs <= 800 -> 38
+        else -> 32
+    }
+
     /**
-     * امتیاز ۰ تا ۱۰۰: پینگ ۳۰، درستی جواب ۲۰، NXDOMAIN سالم ۲۰،
-     * EDNS دوازده، نام بلند ۱۰، TXT هشت.
+     * امتیاز سخت‌گیرانه ۰ تا ۱۰۰: سرعت میانه ۱۸، درستی ۸، NXDOMAIN
+     * هجده، EDNS دوازده، نام بلند ۱۴، TXT دوازده، پایداری/افت/نوسان ۱۸.
      */
     private fun scoreOf(
         pingMs: Long,
         nxdomainOk: Boolean,
         ednsOk: Boolean,
         longNameOk: Boolean,
-        txtOk: Boolean
+        txtOk: Boolean,
+        stableOk: Boolean,
+        lossPercent: Int,
+        jitterMs: Long
     ): Int {
         val pingScore = when {
-            pingMs <= 50 -> 30
-            pingMs <= 100 -> 26
-            pingMs <= 200 -> 20
-            pingMs <= 400 -> 14
-            pingMs <= 800 -> 8
-            else -> 4
+            pingMs <= 50 -> 18
+            pingMs <= 100 -> 15
+            pingMs <= 200 -> 12
+            pingMs <= 400 -> 8
+            pingMs <= 800 -> 5
+            else -> 2
         }
-        var score = pingScore + 20
-        if (nxdomainOk) score += 20
+        var score = pingScore + 8
+        if (nxdomainOk) score += 18
         if (ednsOk) score += 12
-        if (longNameOk) score += 10
-        if (txtOk) score += 8
+        if (longNameOk) score += 14
+        if (txtOk) score += 12
+        if (stableOk) score += 10
+        score += when {
+            lossPercent <= 0 -> 5
+            lossPercent <= 15 -> 3
+            lossPercent <= 30 -> 1
+            else -> 0
+        }
+        score += when {
+            jitterMs in 0..60 -> 3
+            jitterMs in 61..150 -> 2
+            jitterMs in 151..300 -> 1
+            else -> 0
+        }
         return score.coerceIn(0, 100)
     }
 
@@ -1088,6 +1224,7 @@ object DnsScanner {
         val hasA: Boolean,
         val hasTxt: Boolean,
         val hasOpt: Boolean,
+        val optSize: Int = 0,
         val hasNs: Boolean = false,
         val hasSoa: Boolean = false,
         val hasNull: Boolean = false,
@@ -1267,6 +1404,7 @@ object DnsScanner {
         var hasA = false
         var hasTxt = false
         var hasOpt = false
+        var optSize = 0
         var hasNs = false
         var hasSoa = false
         var hasNull = false
@@ -1344,7 +1482,10 @@ object DnsScanner {
                     hasSoa = true
                     if (soaOwner == null) soaOwner = owner
                 }
-                if (type == TYPE_OPT && owner.isEmpty() && recordClass >= (expectedEdnsSize ?: 512)) hasOpt = true
+                if (type == TYPE_OPT && owner.isEmpty()) {
+                    optSize = maxOf(optSize, recordClass)
+                    if (recordClass >= (expectedEdnsSize ?: 512)) hasOpt = true
+                }
                 offset = rdataStart + rdLength
             }
         }
@@ -1357,6 +1498,7 @@ object DnsScanner {
             hasA = hasA,
             hasTxt = hasTxt,
             hasOpt = hasOpt,
+            optSize = optSize,
             hasNs = hasNs,
             hasSoa = hasSoa,
             hasNull = hasNull,

@@ -609,6 +609,11 @@ private object Store {
         .put("domainPassed", r.domainProbesPassed)
         .put("domainTotal", r.domainProbesTotal)
         .put("domainPing", r.domainPingMs)
+        .put("stable", r.stableOk)
+        .put("loss", r.lossPercent)
+        .put("jitter", r.jitterMs)
+        .put("strictPassed", r.strictPassed)
+        .put("strictTotal", r.strictTotal)
 
     private fun resultFromJson(r: JSONObject): ResolverResult? {
         val ip = r.optString("ip")
@@ -624,7 +629,12 @@ private object Store {
             domainOk = r.optBoolean("domain"),
             domainProbesPassed = r.optInt("domainPassed").coerceIn(0, 100),
             domainProbesTotal = r.optInt("domainTotal").coerceIn(0, 100),
-            domainPingMs = r.optLong("domainPing", -1).coerceIn(-1, 60000)
+            domainPingMs = r.optLong("domainPing", -1).coerceIn(-1, 60000),
+            stableOk = r.optBoolean("stable"),
+            lossPercent = r.optInt("loss", -1).coerceIn(-1, 100),
+            jitterMs = r.optLong("jitter", -1).coerceIn(-1, 60000),
+            strictPassed = r.optInt("strictPassed").coerceIn(0, 100),
+            strictTotal = r.optInt("strictTotal").coerceIn(0, 100)
         )
     }
 
@@ -1773,7 +1783,7 @@ private fun ResolverRow(
                 )
                 else -> Triple(
                     palette.chipMediumBg, palette.chipMediumText,
-                    "متوسط ${fa(result.score)}"
+                    "${result.quality} ${fa(result.score)}"
                 )
             }
             Box(
@@ -1800,24 +1810,24 @@ private fun ResolverRow(
                 )
             }
         }
-        if (showDomainBadge && result.domainOk) {
+        if (showDomainBadge && result.domainProbesTotal > 0) {
             Spacer(modifier = Modifier.height(4.dp))
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
-                    .background(palette.chipExcellentBg)
+                    .background(if (result.domainOk) palette.chipExcellentBg else palette.chipMediumBg)
                     .padding(horizontal = 9.dp, vertical = 2.dp)
             ) {
                 Text(
-                    if (result.domainProbesTotal > 0) {
+                    if (result.domainOk) {
                         "✓ برای دامنه‌ات تأیید شد · ${fa(result.domainProbesPassed)}/${fa(result.domainProbesTotal)}" +
                             if (result.domainPingMs >= 0) " · ${faMs(result.domainPingMs)}" else ""
                     } else {
-                        "✓ برای دامنه‌ات تأیید شد"
+                        "برای دامنه‌ات تأیید نشد · ${fa(result.domainProbesPassed)}/${fa(result.domainProbesTotal)}"
                     },
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Black,
-                    color = palette.chipExcellentText
+                    color = if (result.domainOk) palette.chipExcellentText else palette.chipMediumText
                 )
             }
         }
@@ -2342,7 +2352,12 @@ private fun DnsHunterApp(
         val snapshot = synchronized(liveLock) { liveBuffer.values.toList() }
         liveResults = snapshot.sortedWith(
             compareBy<ResolverResult> { it.pending }
+                .thenByDescending { it.domainOk }
+                .thenByDescending { it.domainProbesPassed }
+                .thenByDescending { it.strictPassed }
                 .thenByDescending { it.score }
+                .thenBy { it.lossPercent.takeIf { loss -> loss >= 0 } ?: Int.MAX_VALUE }
+                .thenBy { it.jitterMs.takeIf { jitter -> jitter >= 0 } ?: Long.MAX_VALUE }
                 .thenBy { it.pingMs }
         )
         results = liveResults.filter { !it.pending }
@@ -2825,7 +2840,8 @@ private fun DnsHunterApp(
                     onCheckNetwork = { checkNetworkNow() },
                     famousDns = famousDns,
                     testingFamous = testingFamous,
-                    onTestFamous = { testFamousDns() }
+                    onTestFamous = { testFamousDns() },
+                    hasTunnelDomain = DnsScanner.effectiveTunnelDomain(tunnelDomain) != null
                 )
                 1 -> ResultsScreen(
                     results = shownResults,
@@ -2854,8 +2870,7 @@ private fun DnsHunterApp(
                     onToggleFavorite = { toggleFavorite(it) },
                     retesting = retesting,
                     onQuickRetest = { quickRetest(shownResults) },
-                    hasDomainResults = DnsScanner.effectiveTunnelDomain(tunnelDomain) != null &&
-                        shownResults.any { it.domainOk },
+                    hasDomainResults = shownResults.any { it.domainProbesTotal > 0 },
                     onQualityClick = { qualityInfo = it; answerDetail = null },
                     onShareReport = {
                         val top = shownResults.take(10)
@@ -2868,7 +2883,7 @@ private fun DnsHunterApp(
                             val domain = DnsScanner.effectiveTunnelDomain(tunnelDomain)
                             appendLine(
                                 if (domain == null) {
-                                    "دامنه تونل: ندارد؛ اسکن عمومی است"
+                                    "دامنه تونل وارد نشده؛ مرحله سخت‌گیرانه رد شد"
                                 } else {
                                     "دامنه تونل: تنظیم شده؛ تأییدشده‌ها: ${fa(shownResults.count { it.domainOk })}"
                                 }
@@ -2890,7 +2905,8 @@ private fun DnsHunterApp(
                             appendLine(
                                 "عالی: ${fa(shownResults.count { it.quality == "عالی" })} · " +
                                     "خوب: ${fa(shownResults.count { it.quality == "خوب" })} · " +
-                                    "متوسط: ${fa(shownResults.count { it.quality == "متوسط" })}"
+                                    "متوسط: ${fa(shownResults.count { it.quality == "متوسط" })} · " +
+                                    "پاسخ‌دهنده: ${fa(shownResults.count { it.quality == "پاسخ‌دهنده" })}"
                             )
                             if (shownHijacked > 0) {
                                 appendLine("ریزالور با جواب جعلی حذف‌شده: ${fa(shownHijacked)}")
@@ -3183,10 +3199,29 @@ private fun DnsHunterApp(
         val body = buildString {
             appendLine("برچسب این ریزالور «${result.quality}» است و پینگش ${fa(result.pingMs)} میلی‌ثانیه است.")
             appendLine()
-            appendLine(if (result.nxdomainOk) "✓ برای نشانیِ وجودنداشته، جواب جعلی نمی‌دهد" else "• در تست جواب جعلی کامل قبول نشد")
-            appendLine(if (result.ednsOk) "✓ پاسخ بزرگ می‌فرستد؛ برای تونل سریع‌تر است" else "• پاسخ بزرگ نمی‌فرستد")
-            appendLine(if (result.longNameOk) "✓ نام بلند شبیه ترافیک تونل را قبول می‌کند" else "• نام بلند را خوب قبول نکرد")
-            appendLine(if (result.txtOk) "✓ پاسخ‌های متنی لازم برای تونل را رد می‌کند" else "• پاسخ‌های متنی لازم برای تونل را رد نکرد")
+            if (result.strictSkipped) {
+                appendLine("دامنه تونل وارد نشده؛ مرحله سخت‌گیرانه رد شد.")
+                appendLine("این فقط یک پاسخ‌دهنده سالم است و برای تونل تأیید نشده.")
+            } else {
+                appendLine(if (result.nxdomainOk) "✓ برای نشانیِ وجودنداشته، جواب جعلی نمی‌دهد" else "• در تست جواب جعلی کامل قبول نشد")
+                appendLine(if (result.ednsOk) "✓ پاسخ بزرگ می‌فرستد؛ برای تونل سریع‌تر است" else "• پاسخ بزرگ نمی‌فرستد")
+                appendLine(if (result.longNameOk) "✓ نام‌های بسیار بلند شبیه ترافیک تونل را قبول می‌کند" else "• نام بلند را خوب قبول نکرد")
+                appendLine(if (result.txtOk) "✓ پاسخ‌های متنی لازم برای تونل را رد می‌کند" else "• پاسخ‌های متنی لازم برای تونل را رد نکرد")
+                appendLine(
+                    if (result.stableOk) {
+                        "✓ پایدار است" +
+                            if (result.lossPercent >= 0) "؛ افت پاسخ ${fa(result.lossPercent)}٪" else "" +
+                            if (result.jitterMs >= 0) "؛ نوسان ${fa(result.jitterMs)} میلی‌ثانیه" else ""
+                    } else {
+                        "• پایداری‌اش کامل قبول نشد" +
+                            if (result.lossPercent >= 0) "؛ افت پاسخ ${fa(result.lossPercent)}٪" else "" +
+                            if (result.jitterMs >= 0) "؛ نوسان ${fa(result.jitterMs)} میلی‌ثانیه" else ""
+                    }
+                )
+                if (result.strictTotal > 0) {
+                    appendLine("تست سخت عمومی: ${fa(result.strictPassed)} از ${fa(result.strictTotal)} قبول شد")
+                }
+            }
             if (result.domainOk) {
                 appendLine(
                     "✓ برای دامنه تونل خودت تأیید شد" +
@@ -3656,7 +3691,8 @@ private fun ScanScreen(
     onCheckNetwork: () -> Unit,
     famousDns: List<FamousDns>,
     testingFamous: Boolean,
-    onTestFamous: () -> Unit
+    onTestFamous: () -> Unit,
+    hasTunnelDomain: Boolean
 ) {
     val palette = LocalPalette.current
     val liveList = rememberFollowTop(
@@ -3675,7 +3711,7 @@ private fun ScanScreen(
         "وسط اسکن می‌توانی بروی برنامه دیگر؛ اسکن ادامه دارد. اعلان پیشرفت فقط بیرون برنامه می‌آید و وقتی برگردی پنهان می‌شود.",
         "اگر اسکن را متوقف کردی، با «ادامه اسکن از همان‌جا» از همان نقطه ادامه می‌دهد.",
         "اگر همین پیدا‌شده‌ها کافی است، «پایان و دیدن نتیجه‌ها» بقیه را رد می‌کند و فقط همان‌ها را به نتیجه می‌برد.",
-        "اگر کانفیگت دامنه تونل دارد، قبل از اسکن از تنظیمات واردش کن؛ آن‌وقت هر ریزالور با پرسش‌های شبیه تونل زیر دامنه خودت تست می‌شود و فقط اگر جواب واقعی از دامنه‌ات برگردد نشان تأیید می‌گیرد. بدون دامنه، اسکن عمومی است."
+        "اگر کانفیگت دامنه تونل دارد، قبل از اسکن از تنظیمات واردش کن؛ آن‌وقت هر ریزالور با پرسش‌های شبیه تونل زیر دامنه خودت تست می‌شود و فقط اگر جواب واقعی از دامنه‌ات برگردد نشان تأیید می‌گیرد. اگر دامنه وارد نشده باشد، مرحله سخت‌گیرانه رد می‌شود و نتیجه‌ها فقط پاسخ‌دهنده‌اند."
     )
     Column(
         modifier = Modifier
@@ -4062,10 +4098,10 @@ private fun ScanScreen(
                 if (scanning) {
                     Spacer(modifier = Modifier.height(7.dp))
                     Text(
-                        if (scanStage == 1) {
-                            "مرحله ۱ از ۲: پیدا کردن ریزالورهای سالم"
-                        } else {
-                            "مرحله ۲ از ۲: تست سازگاری با تونل و امتیازدهی"
+                        when {
+                            !hasTunnelDomain -> "دامنه تونل وارد نشده؛ مرحله سخت‌گیرانه رد می‌شود"
+                            scanStage == 1 -> "مرحله ۱ از ۲: پیدا کردن ریزالورهای سالم"
+                            else -> "مرحله ۲ از ۲: تست سخت‌گیرانه دامنه تونل"
                         },
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
@@ -4083,7 +4119,11 @@ private fun ScanScreen(
                 } else if (!scanning) {
                     Spacer(modifier = Modifier.height(7.dp))
                     Text(
-                        "تنظیمات اسکن به‌صورت خودکار انجام می‌شود.",
+                        if (hasTunnelDomain) {
+                            "دامنه تونل وارد شده؛ مرحله سخت‌گیرانه اجرا می‌شود."
+                        } else {
+                            "دامنه تونل وارد نشده؛ مرحله سخت‌گیرانه رد می‌شود."
+                        },
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = palette.muted
@@ -4305,10 +4345,18 @@ private fun ResultsScreen(
                 compareBy<ResolverResult> { it.pingMs }.thenByDescending { it.score }
             } else {
                 compareByDescending<ResolverResult> { it.domainOk }
+                    .thenByDescending { it.domainProbesPassed }
+                    .thenByDescending { it.strictPassed }
                     .thenByDescending { it.score }
+                    .thenBy { it.lossPercent.takeIf { loss -> loss >= 0 } ?: Int.MAX_VALUE }
+                    .thenBy { it.jitterMs.takeIf { jitter -> jitter >= 0 } ?: Long.MAX_VALUE }
                     .thenBy { if (it.domainPingMs >= 0) it.domainPingMs else it.pingMs }
             }
         )
+    val confirmedResults = filtered.filter { it.domainOk }
+    val bestPool = if (confirmedResults.isNotEmpty()) confirmedResults else filtered
+    val strictSkipped = filtered.any { it.strictSkipped }
+    val domainTestedNoneConfirmed = filtered.any { it.domainProbesTotal > 0 } && confirmedResults.isEmpty()
     val resultsList = rememberFollowTop(
         active = scanning,
         topKey = filtered.firstOrNull()?.ip,
@@ -4318,12 +4366,12 @@ private fun ResultsScreen(
     val compactHeight = LocalCompactHeight.current
     val resultsTips = listOf(
         "روی هر ریزالور بزن تا آی‌پی‌اش کپی شود؛ ستاره کنارش آن را علاقه‌مندی می‌کند.",
-        "روی برچسب «عالی / خوب / متوسط» بزن تا ببینی امتیازش از کجا آمده.",
+        "روی برچسب کیفیت بزن تا ببینی امتیازش از کجا آمده؛ «پاسخ‌دهنده» یعنی دامنه وارد نشده و مرحله سخت‌گیرانه رد شده است.",
         "دکمه سبز «کپی ۱۰ بهترین» را با همان فیلترهای فعال کپی می‌کند.",
         "آیکون لغزنده فیلترهاست (پینگ، کیفیت، علاقه‌مندی و جست‌وجو)؛ آیکون اشتراک گزینه‌هاست (کپی همه، خروجی \u2066txt\u2069، اشتراک، گزارش مرتب و تست سریع).",
         "اگر اینترنت ملی است و فقط پیامک کار می‌کند، از گزینه‌ها «کد پیامکی ۱۰ بهترین» را بفرست؛ گیرنده همان کد را در تنظیمات ← لیست ریزالورها ← وارد کردن می‌چسباند.",
         "بهترین‌ها را در \u2066SlipNet\u2069 یا \u2066WhiteDNS\u2069 بگذار و همان‌جا تست نهایی را بگیر.",
-        "اگر کانفیگت دامنه تونل دارد حتماً از تنظیمات واردش کن؛ اسکن با همان دامنه تست می‌شود و فقط ریزالورهایی نشان «برای دامنه‌ات تأیید شد» می‌گیرند که جواب واقعی از دامنه‌ات برگردانند. بدون دامنه اسکن عمومی است و برای تونل تضمینی نیست."
+        "اگر کانفیگت دامنه تونل دارد حتماً از تنظیمات واردش کن؛ اسکن با همان دامنه تست می‌شود و فقط ریزالورهایی نشان «برای دامنه‌ات تأیید شد» می‌گیرند که جواب واقعی از دامنه‌ات برگردانند. اگر دامنه وارد نشده باشد، مرحله سخت‌گیرانه رد می‌شود و نتیجه‌ها فقط پاسخ‌دهنده‌اند."
     )
     // عوض‌کردن فیلتر یا جست‌وجو یعنی شروع از اول لیست.
     LaunchedEffect(pingLimit, qualityFilter, sortByPing, search, favoritesOnly, domainOnly) {
@@ -4399,6 +4447,21 @@ private fun ResultsScreen(
         }
         Spacer(modifier = Modifier.height(8.dp))
 
+        if (strictSkipped || domainTestedNoneConfirmed) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                if (strictSkipped) {
+                    "دامنه تونل وارد نشده؛ مرحله سخت‌گیرانه رد شد. این‌ها فقط پاسخ‌دهنده‌اند."
+                } else {
+                    "مرحله سخت‌گیرانه اجرا شد، ولی هیچ ریزالوری برای دامنه‌ات تأیید نشد."
+                },
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = palette.warningText
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+
         // دکمه سبز اصلی و دو تریگر مربعی فقط‌آیکون کنارش؛ باز شدن یکی،
         // دیگری را می‌بندد تا صفحه شلوغ نشود.
         Row(
@@ -4406,15 +4469,20 @@ private fun ResultsScreen(
             verticalAlignment = Alignment.Top
         ) {
             TactileButton(
-                text = "کپی ${fa(minOf(10, filtered.size))} بهترین",
+                text = "کپی ${fa(minOf(10, bestPool.size))} بهترین",
                 soundKind = KeySound.COPY,
                 background = SuccessBg,
                 lip = SuccessLip,
                 onClick = {
-                    val best = filtered.take(10)
+                    val best = bestPool.take(10)
                     onCopyIps(
                         best.map { it.ip },
-                        "${fa(best.size)} بهترین ریزالور کپی شد؛ در برنامه تونل بگذارشان"
+                        when {
+                            confirmedResults.isNotEmpty() -> "${fa(best.size)} ریزالور تأییدشده برای دامنه‌ات کپی شد"
+                            strictSkipped -> "${fa(best.size)} پاسخ‌دهنده کپی شد؛ دامنه وارد نشده و مرحله سخت‌گیرانه رد شده"
+                            domainTestedNoneConfirmed -> "${fa(best.size)} ریزالور کپی شد؛ هیچ‌کدام برای دامنه‌ات تأیید نشده‌اند"
+                            else -> "${fa(best.size)} بهترین ریزالور کپی شد؛ در برنامه تونل بگذارشان"
+                        }
                     )
                 },
                 modifier = Modifier.weight(1f),
@@ -4601,7 +4669,7 @@ private fun ResultsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listOf("همه" to 52.dp, "عالی" to 52.dp, "خوب" to 52.dp, "متوسط" to 66.dp)
+                    listOf("همه" to 52.dp, "عالی" to 52.dp, "خوب" to 52.dp, "متوسط" to 66.dp, "پاسخ‌دهنده" to 92.dp)
                         .forEach { (quality, chipWidth) ->
                             val active = qualityFilter == quality
                             TactileButton(
@@ -4702,7 +4770,7 @@ private fun ResultsScreen(
                     background = PrimaryBg,
                     lip = PrimaryLip,
                     onClick = {
-                        val best = filtered.firstOrNull()
+                        val best = bestPool.firstOrNull()
                         if (best != null) {
                             onCopyIps(
                                 listOf(best.ip),
@@ -4783,12 +4851,12 @@ private fun ResultsScreen(
                 Spacer(modifier = Modifier.height(7.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     TactileButton(
-                        text = "کپی کد پیامکی ${fa(minOf(10, filtered.size))} بهترین",
+                        text = "کپی کد پیامکی ${fa(minOf(10, bestPool.size))} بهترین",
                         soundKind = KeySound.COPY,
                         background = palette.softBg,
                         lip = palette.softBorder,
                         textColor = palette.softText,
-                        onClick = { onCopySmsCode(filtered.take(10).map { it.ip }) },
+                        onClick = { onCopySmsCode(bestPool.take(10).map { it.ip }) },
                         modifier = Modifier.weight(1f),
                         height = 44.dp, radius = 12.dp, fontSize = 12f,
                         shadowDepth = 3.dp, pressDepth = 2.dp,
@@ -4799,7 +4867,7 @@ private fun ResultsScreen(
                         background = palette.softBg,
                         lip = palette.softBorder,
                         textColor = palette.softText,
-                        onClick = { onShareSmsCode(filtered.take(10).map { it.ip }) },
+                        onClick = { onShareSmsCode(bestPool.take(10).map { it.ip }) },
                         modifier = Modifier.weight(1f),
                         height = 44.dp, radius = 12.dp, fontSize = 12f,
                         shadowDepth = 3.dp, pressDepth = 2.dp,
@@ -5138,7 +5206,7 @@ private fun SettingsScreen(
     var openSection by rememberSaveable { mutableStateOf("") }
     val settingsTips = listOf(
         "ظاهر برنامه را خودکار، روشن یا تیره کن؛ «فونت و دکمه بزرگ» خواندن و زدن را راحت‌تر می‌کند.",
-        "دامنه تونل اختیاری است و بیشتر کاربرها ندارند؛ خالی بماند اسکن عمومی کار می‌کند. اگر کانفیگت دامنه داده همان را بچسبان تا تست وابسته به دامنه‌ات شود، نه دامنه‌هایی مثل \u2066google.com\u2069.",
+        "دامنه تونل اختیاری است و بیشتر کاربرها ندارند؛ خالی بماند مرحله سخت‌گیرانه رد می‌شود و فقط پاسخ‌دهنده‌ها می‌آیند. اگر کانفیگت دامنه داده همان را بچسبان تا مرحله سخت‌گیرانه اجرا شود، نه دامنه‌هایی مثل \u2066google.com\u2069.",
         "اگر اینترنت قطع یا ملی است، از «لیست ریزالورها ← آماده آفلاین» استفاده کن؛ همه رنج‌ها داخل برنامه‌اند و می‌توانی فقط یک بسته را اسکن کنی یا با لیست فعلی ترکیبش کنی. آخرین اسکن و علاقه‌مندی‌ها هم منبع آماده‌اند.",
         "در «لیست ریزالورها ← وارد کردن» وقتی اینترنت هست به‌روز کن یا لیست خودت را با چسباندن، رنج آی‌پی، فایل \u2066txt/csv/json\u2069 یا نشانی \u2066https\u2069 وارد کن؛ کد پیامکی \u2066DH1\u2069 را هم همان‌جا بچسبان. خروجی و اشتراک لیست فعلی آفلاین هم کار می‌کند و «پاک کردن لیست من» تو را به همه رنج‌ها برمی‌گرداند.",
         "از تاریخچه و علاقه‌مندی‌ها پشتیبان بگیر تا با عوض کردن گوشی برشان گردانی؛ «راهنمای شروع» هم آموزش اولین اجرا را دوباره نشان می‌دهد."
@@ -5288,7 +5356,7 @@ private fun SettingsScreen(
 
         TriggerSection(
             title = "دامنه تونل (اختیاری)",
-            subtitle = if (tunnelDomain.isBlank()) "خالی است؛ اسکن عمومی انجام می‌شود" else "دامنه تنظیم شده و اسکن وابسته به آن است",
+            subtitle = if (tunnelDomain.isBlank()) "وارد نشده؛ مرحله سخت‌گیرانه رد می‌شود" else "دامنه تنظیم شده؛ مرحله سخت‌گیرانه اجرا می‌شود",
             icon = "domain",
             open = openSection == "domain",
             onOpenChange = { openSection = if (it) "domain" else "" }
@@ -5296,12 +5364,12 @@ private fun SettingsScreen(
             PanelCard(modifier = Modifier.fillMaxWidth()) {
                 Column {
                 Text(
-                    "بیشتر کاربرها دامنه تونل ندارند؛ اگر نداری همین‌جا خالی بماند. اسکن بدون دامنه هم کامل و درست کار می‌کند و بهترین ریزالورها را پیدا می‌کند.",
+                    "بیشتر کاربرها دامنه تونل ندارند؛ اگر نداری همین‌جا خالی بماند. بدون دامنه فقط پاسخ‌دهنده‌ها پیدا می‌شوند و مرحله سخت‌گیرانه رد می‌شود.",
                     fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.muted
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    "اگر کانفیگ یا سرویس‌دهنده‌ات دامنه داده، همان را اینجا بچسبان تا اسکن وابسته به دامنه‌ات شود: پرسش‌های شبیه تونل زیر دامنه‌ات از هر ریزالور فرستاده می‌شود و فقط اگر جواب واقعی از سرور دامنه‌ات برگردد نشان «برای دامنه‌ات تأیید شد» می‌گیرد. دامنه‌های عمومی مثل \u2066google.com\u2069 فایده‌ای ندارند. این تست اتصال کامل تونل نیست، چون کلید تونلت را ندارد.",
+                    "اگر کانفیگ یا سرویس‌دهنده‌ات دامنه داده، همان را اینجا بچسبان تا مرحله سخت‌گیرانه اجرا شود: پرسش‌های رمزگذاری‌شده زیر دامنه‌ات از هر ریزالور فرستاده می‌شود و فقط با چند جواب واقعی از سرور دامنه‌ات نشان «برای دامنه‌ات تأیید شد» می‌گیرد. دامنه‌های عمومی مثل \u2066google.com\u2069 فایده‌ای ندارند. این تست اتصال کامل تونل نیست، چون کلید تونلت را ندارد.",
                     fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.muted
                 )
                 Spacer(modifier = Modifier.height(8.dp))
