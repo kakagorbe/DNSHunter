@@ -113,7 +113,10 @@ data class ResolverAnswerDetail(val lines: List<String>)
 object DnsScanner {
 
     private const val CONCURRENCY = 160
-    private const val DEEP_CONCURRENCY = 100
+    private const val DEEP_CONCURRENCY = 40
+    // پرسش‌های دامنه هم‌زمان کمترند؛ صد ریزالور هم‌زمان روی دیتای گوشی
+    // باعث گم‌شدن پکت و محدودیت نرخ ریزالور می‌شود و همه ۰ از ۱۰ می‌شوند.
+    private val domainProbeSemaphore = java.util.concurrent.Semaphore(10)
     private const val TIMEOUT_MS = 2000
     private const val DEEP_TIMEOUT_MS = 1800
     private const val TEST_DOMAIN = "example.com"
@@ -1225,11 +1228,18 @@ object DnsScanner {
         if (shouldStop()) return null
 
         val genericScore = scoreOf(medianPing, nxdomainOk, ednsOk, longNameOk, txtOk, stableOk, lossPercent, jitterMs)
-        var score = (genericScore * 0.40 + probe.score * 0.60).toInt().coerceIn(0, 100)
+        // بعضی سرورهای تونل به نام تصادفیِ بدون دست‌دادن اصلاً جواب
+        // نمی‌دهند؛ سکوت دامنه تقصیر ریزالور نیست. در این حالت رتبه با
+        // کیفیت عمومی ریزالور است، ولی تأییدشده حساب نمی‌شود.
+        var score = if (probe.passed == 0) {
+            minOf(genericScore, 74)
+        } else {
+            (genericScore * 0.40 + probe.score * 0.60).toInt().coerceIn(0, 100)
+        }
         if (!nxdomainOk) score = minOf(score, 49)
         if (!stableOk) score = minOf(score, 64)
         if (!longNameOk || !txtOk) score = minOf(score, 74)
-        if (!probe.confirmed) score = minOf(score, 59)
+        if (!probe.confirmed && probe.passed > 0) score = minOf(score, 59)
         return ResolverResult(
             ip = ip,
             pingMs = medianPing,
@@ -1271,9 +1281,9 @@ object DnsScanner {
     }
 
     private fun encodedName(domain: String, seed: String): String {
-        // سه برچسب بلند؛ اگر دامنه خودش بلند است کوتاه‌تر می‌شوند تا
-        // کل نام از سقف DNS رد نشود.
-        val room = (250 - domain.length).coerceIn(12, 135)
+        // سه برچسب متوسط؛ نام خیلی بلند را خیلی از ریزالورها و فیلترهای
+        // مسیر بی‌صدا می‌اندازند، پس مجموع رمزگذاری‌شده حدود ۸۴ حرف است.
+        val room = (250 - domain.length).coerceIn(12, 84)
         val first = room / 3
         val second = room / 3
         val third = room - first - second
@@ -1300,6 +1310,22 @@ object DnsScanner {
         cancelled: AtomicBoolean,
         finishAtStage: AtomicInteger = AtomicInteger(0)
     ): DomainProbe {
+        domainProbeSemaphore.acquire()
+        try {
+            return domainProbeInner(ip, domain, nonce, activeSockets, cancelled, finishAtStage)
+        } finally {
+            domainProbeSemaphore.release()
+        }
+    }
+
+    private fun domainProbeInner(
+        ip: String,
+        domain: String,
+        nonce: String,
+        activeSockets: MutableSet<DatagramSocket>,
+        cancelled: AtomicBoolean,
+        finishAtStage: AtomicInteger = AtomicInteger(0)
+    ): DomainProbe {
         fun shouldStop() = cancelled.get() || finishAtStage.get() == 2
         val pings = mutableListOf<Long>()
         val total = 10
@@ -1308,13 +1334,14 @@ object DnsScanner {
             if (shouldStop()) return null
             var response = query(
                 ip, name, type, edns,
-                if (finishAtStage.get() != 0) 900 else DEEP_TIMEOUT_MS,
+                if (finishAtStage.get() != 0) 900 else 2500,
                 activeSockets, cancelled
             )
             // یک تلاش دوم برای گم‌شدن اتفاقی پکت؛ بقیه اسکنرها هم دوباره
             // تلاش می‌کنند و یک تایم‌اوت نباید ریزالور سالم را رد کند.
             if (response == null && !shouldStop() && finishAtStage.get() == 0) {
-                response = query(ip, name, type, edns, 900, activeSockets, cancelled)
+                Thread.sleep(120)
+                response = query(ip, name, type, edns, 1500, activeSockets, cancelled)
             }
             if (response != null && !response.truncated) pings.add(response.pingMs)
             return response
@@ -1333,7 +1360,12 @@ object DnsScanner {
         var forged = 0
 
         fun judge(response: DnsResponse?, type: Int, apex: Boolean) {
-            if (response == null || response.truncated) return
+            if (response == null) return
+            // جواب بریده‌شده (TC) هم یعنی مسیر دامنه رسیده و جواب بزرگ بوده؛
+            // قبلاً همین‌ها دور ریخته می‌شدند و شمارش صفر می‌ماند.
+            if (response.truncated) { reachable++; return }
+            // SERVFAIL/REFUSED یعنی ریزالور تلاش کرده ولی به زون نرسیده؛
+            // تأیید نیست و در شمارش نمی‌آید.
             if (response.rcode != RCODE_NOERROR && response.rcode != RCODE_NXDOMAIN) return
             val fromZone = ownerCoversDomain(response.soaOwner, domain) ||
                 ownerCoversDomain(response.nsOwner, domain)
@@ -1354,22 +1386,24 @@ object DnsScanner {
 
         judge(ask(domain, TYPE_NS, EDNS_SIZE), TYPE_NS, apex = true)
         judge(ask(domain, TYPE_SOA, EDNS_SIZE), TYPE_SOA, apex = true)
+        judge(ask(domain, TYPE_TXT, EDNS_SIZE), TYPE_TXT, apex = true)
+        // بیشتر TXT و A مثل ترافیک واقعی تونل؛ NULL و EDNS بزرگ را خیلی
+        // از ریزالورها می‌اندازند و فقط یک NULL برای سنجش می‌ماند.
         listOf(
             Triple("$nonce-a-$ip", TYPE_TXT, EDNS_SIZE),
-            Triple("$nonce-b-$ip", TYPE_NULL, EDNS_SIZE),
-            Triple("$nonce-c-$ip", TYPE_TXT, 2048),
-            Triple("$nonce-d-$ip", TYPE_TXT, 512),
-            Triple("$nonce-e-$ip", TYPE_TXT, 512),
-            Triple("$nonce-f-$ip", TYPE_A, EDNS_SIZE),
-            Triple("$nonce-g-$ip", TYPE_TXT, EDNS_SIZE),
-            Triple("$nonce-h-$ip", TYPE_NULL, 2048)
+            Triple("$nonce-b-$ip", TYPE_TXT, 512),
+            Triple("$nonce-c-$ip", TYPE_A, EDNS_SIZE),
+            Triple("$nonce-d-$ip", TYPE_TXT, EDNS_SIZE),
+            Triple("$nonce-e-$ip", TYPE_NULL, EDNS_SIZE),
+            Triple("$nonce-f-$ip", TYPE_A, 512),
+            Triple("$nonce-g-$ip", TYPE_TXT, EDNS_SIZE)
         ).forEach { (seed, type, edns) ->
             judge(ask(encodedName(domain, seed), type, edns), type, apex = false)
         }
 
         val passed = reachable
-        val confirmed = forged == 0 && reachable >= 6 &&
-            (strong >= 1 || zone >= 2 || reachable >= 7)
+        val confirmed = forged <= 1 &&
+            (reachable >= 6 || (reachable >= 5 && (strong >= 1 || zone >= 2)))
         val medianPing = if (pings.isEmpty()) -1L else pings.sorted()[pings.size / 2]
         var score = reachable * 4 + minOf(strong, 4) * 8 + minOf(zone, 4) * 4
         score += when {
