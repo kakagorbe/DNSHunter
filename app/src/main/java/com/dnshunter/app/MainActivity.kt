@@ -845,6 +845,12 @@ fun fa(value: Number): String = fa(value.toString())
  * جداکننده راست‌به‌چپ نمی‌گذارد گوشی ترتیب را برعکس نشان دهد. */
 private fun faPercent(value: Number): String = "\u2067٪${fa(value)}\u2069"
 
+/** تکه انگلیسی/عددی داخل جمله فارسی را جدا نگه می‌دارد تا جابه‌جا دیده نشود. */
+private fun ltrText(value: String): String = "\u2066$value\u2069"
+
+/** زمان پاسخ با جداکننده جهت؛ عدد و ms کنار هم و به ترتیب درست می‌مانند. */
+private fun faMs(value: Number): String = ltrText("${fa(value)} ms")
+
 private fun fa(value: String): String {
     val persian = "۰۱۲۳۴۵۶۷۸۹"
     return value.map { ch ->
@@ -988,7 +994,7 @@ private fun detectNetwork(context: Context): String {
         val network = manager.activeNetwork ?: return "بدون شبکه"
         val caps = manager.getNetworkCapabilities(network) ?: return "بدون شبکه"
         when {
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "VPN روشن است"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "\u2066VPN\u2069 روشن است"
             caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "وای‌فای"
             caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ->
                 detectOperator(context)?.let { "دیتای گوشی • $it" } ?: "دیتای گوشی"
@@ -1000,7 +1006,7 @@ private fun detectNetwork(context: Context): String {
     }
 }
 
-/** DNSهای فعلی خود گوشی؛ فقط برای وضعیت ساده شبکه و جزئیات اختیاری. */
+/** نشانی‌های DNS فعلی خود گوشی؛ فقط برای وضعیت ساده شبکه و جزئیات اختیاری. */
 private fun currentDnsServers(context: Context): List<String> = try {
     val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     val network = manager.activeNetwork
@@ -1668,7 +1674,7 @@ private fun Header() {
                 )
                 if (!compactHeight) {
                     Text(
-                        text = "اسکنر ریزالور DNS",
+                        text = "اسکنر ریزالور \u2066DNS\u2069",
                         color = Color.White.copy(alpha = 0.88f),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.ExtraBold
@@ -1751,7 +1757,7 @@ private fun ResolverRow(
                 )
             }
             Text(
-                "${fa(result.pingMs)}ms",
+                "${faMs(result.pingMs)}",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = palette.muted
@@ -1805,7 +1811,7 @@ private fun ResolverRow(
                 Text(
                     if (result.domainProbesTotal > 0) {
                         "✓ برای دامنه‌ات تأیید شد · ${fa(result.domainProbesPassed)}/${fa(result.domainProbesTotal)}" +
-                            if (result.domainPingMs >= 0) " · ${fa(result.domainPingMs)}ms" else ""
+                            if (result.domainPingMs >= 0) " · ${faMs(result.domainPingMs)}" else ""
                     } else {
                         "✓ برای دامنه‌ات تأیید شد"
                     },
@@ -2226,7 +2232,7 @@ private fun DnsHunterApp(
                         context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray(Charsets.UTF_8)) } != null
                     } catch (_: Exception) { false }
                 }
-                Toast.makeText(context, if (ok) "فایل txt ذخیره شد" else "ذخیره فایل نشد", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, if (ok) "فایل \u2066txt\u2069 ذخیره شد" else "ذخیره فایل نشد", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -2273,7 +2279,7 @@ private fun DnsHunterApp(
                     } catch (_: Exception) { null }
                 }
                 if (parsed == null || parsed.ips.isEmpty()) {
-                    Toast.makeText(context, "توی این فایل آی‌پی درستی پیدا نشد؛ فایل txt یا csv یا json لیست ریزالور را انتخاب کن", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, "توی این فایل آی‌پی درستی پیدا نشد؛ فایل \u2066txt\u2069 یا \u2066csv\u2069 یا \u2066json\u2069 لیست ریزالور را انتخاب کن", Toast.LENGTH_LONG).show()
                 } else {
                     customResolvers = parsed.ips
                     withContext(Dispatchers.IO) { Store.saveCustomResolvers(context, parsed.ips) }
@@ -2323,7 +2329,7 @@ private fun DnsHunterApp(
                     sourceLabel = Store.loadSourceLabel(context)
                     Toast.makeText(context, "پشتیبان برگشت؛ تاریخچه و علاقه‌مندی‌ها آمدند", Toast.LENGTH_LONG).show()
                 } else {
-                    Toast.makeText(context, "این فایل پشتیبان DNS Hunter نیست؛ فایل درست را انتخاب کن", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, "این فایل پشتیبان \u2066DNS Hunter\u2069 نیست؛ فایل درست را انتخاب کن", Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -2853,7 +2859,7 @@ private fun DnsHunterApp(
                     onShareReport = {
                         val top = shownResults.take(10)
                         val report = buildString {
-                            appendLine("گزارش اسکن DNS Hunter")
+                            appendLine("گزارش اسکن \u2066DNS Hunter\u2069")
                             appendLine("━━━━━━━━━━━━")
                             appendLine("شبکه: ${viewingRecord?.network ?: networkLabel}")
                             appendLine("زمان: ${faDate(viewingRecord?.timestamp ?: System.currentTimeMillis())}")
@@ -2868,14 +2874,12 @@ private fun DnsHunterApp(
                             )
                             networkCheck?.let { check ->
                                 appendLine(
-                                    "وضعیت شبکه: UDP ۵۳ " +
-                                        if (check.udp53Ok) "باز" else "بسته/بی‌پاسخ" +
-                                        " · TCP ۵۳ " +
-                                        if (check.tcp53Ok) "باز" else "بسته/بی‌پاسخ" +
-                                        " · هایجک: " + when (check.hijackState) {
-                                            "clean" -> "دیده نشد"
-                                            "suspicious" -> "مشکوک"
-                                            else -> "نامعلوم"
+                                    "وضعیت شبکه: " +
+                                        if (check.udp53Ok) "راه اسکن باز است" else "راه اسکن بسته است یا جواب نمی‌دهد" +
+                                        " · " + when (check.hijackState) {
+                                            "clean" -> "جواب جعلی دیده نشد"
+                                            "suspicious" -> "جواب جعلی مشکوک دیده شد"
+                                            else -> "جواب جعلی معلوم نشد"
                                         }
                                 )
                             }
@@ -2888,13 +2892,13 @@ private fun DnsHunterApp(
                                     "متوسط: ${fa(shownResults.count { it.quality == "متوسط" })}"
                             )
                             if (shownHijacked > 0) {
-                                appendLine("هایجک‌کننده حذف‌شده: ${fa(shownHijacked)}")
+                                appendLine("ریزالور با جواب جعلی حذف‌شده: ${fa(shownHijacked)}")
                             }
                             appendLine()
                             appendLine("۱۰ بهترین")
                             top.forEachIndexed { index, r ->
                                 appendLine(
-                                    "${fa(index + 1)}. ${r.ip} · پینگ ${fa(r.pingMs)}ms · ${r.quality} ${fa(r.score)}" +
+                                    "${fa(index + 1)}. ${ltrText(r.ip)} · سرعت جواب ${faMs(r.pingMs)} · ${r.quality} ${fa(r.score)}" +
                                         if (r.domainOk) " · ✓ دامنه" else ""
                                 )
                             }
@@ -2902,8 +2906,8 @@ private fun DnsHunterApp(
                             appendLine("فقط آی‌پی‌ها")
                             top.forEach { appendLine(it.ip) }
                             appendLine()
-                            appendLine("قدم بعدی: بهترین‌ها را در SlipNet یا WhiteDNS بگذار و همان‌جا تست نهایی را بگیر.")
-                            append("ساخته‌شده با DNS Hunter · $CreatorName")
+                            appendLine("قدم بعدی: بهترین‌ها را در \u2066SlipNet\u2069 یا \u2066WhiteDNS\u2069 بگذار و همان‌جا تست نهایی را بگیر.")
+                            append("ساخته‌شده با \u2066DNS Hunter\u2069 · ${ltrText(CreatorName)}")
                         }
                         shareText(report, "اشتراک گزارش اسکن")
                     },
@@ -2924,7 +2928,7 @@ private fun DnsHunterApp(
                             Toast.makeText(context, "ریزالوری برای کد پیامکی نیست", Toast.LENGTH_SHORT).show()
                         } else {
                             shareText(
-                                "کد پیامکی DNS Hunter:\n$code\nدر DNS Hunter ← تنظیمات ← لیست ریزالورها ← وارد کردن بچسبانش.",
+                                "کد پیامکی \u2066DNS Hunter\u2069:\n${ltrText(code)}\nدر \u2066DNS Hunter\u2069 ← تنظیمات ← لیست ریزالورها ← وارد کردن بچسبانش.",
                                 "اشتراک کد پیامکی ریزالورها"
                             )
                         }
@@ -3007,7 +3011,7 @@ private fun DnsHunterApp(
                                 if (parsed == null || parsed.ips.isEmpty()) {
                                     Toast.makeText(
                                         context,
-                                        "از این نشانی لیستی خوانده نشد؛ نشانی مستقیم فایل txt را بزن",
+                                        "از این نشانی لیستی خوانده نشد؛ نشانی مستقیم فایل \u2066txt\u2069 را بزن",
                                         Toast.LENGTH_LONG
                                     ).show()
                                 } else {
@@ -3104,7 +3108,7 @@ private fun DnsHunterApp(
                             Toast.makeText(context, "ریزالوری برای کد پیامکی نیست", Toast.LENGTH_SHORT).show()
                         } else {
                             shareText(
-                                "کد پیامکی DNS Hunter:\n$code\nدر DNS Hunter ← تنظیمات ← لیست ریزالورها ← وارد کردن بچسبانش.",
+                                "کد پیامکی \u2066DNS Hunter\u2069:\n${ltrText(code)}\nدر \u2066DNS Hunter\u2069 ← تنظیمات ← لیست ریزالورها ← وارد کردن بچسبانش.",
                                 "اشتراک کد پیامکی ریزالورها"
                             )
                         }
@@ -3178,10 +3182,10 @@ private fun DnsHunterApp(
         val body = buildString {
             appendLine("برچسب این ریزالور «${result.quality}» است و پینگش ${fa(result.pingMs)} میلی‌ثانیه است.")
             appendLine()
-            appendLine(if (result.nxdomainOk) "✓ جواب جعلی نمی‌دهد (هایجک نمی‌کند)" else "• در تست جواب جعلی کامل قبول نشد")
+            appendLine(if (result.nxdomainOk) "✓ برای نشانیِ وجودنداشته، جواب جعلی نمی‌دهد" else "• در تست جواب جعلی کامل قبول نشد")
             appendLine(if (result.ednsOk) "✓ پاسخ بزرگ می‌فرستد؛ برای تونل سریع‌تر است" else "• پاسخ بزرگ نمی‌فرستد")
             appendLine(if (result.longNameOk) "✓ نام بلند شبیه ترافیک تونل را قبول می‌کند" else "• نام بلند را خوب قبول نکرد")
-            appendLine(if (result.txtOk) "✓ رکورد TXT رد می‌کند" else "• رکورد TXT رد نکرد")
+            appendLine(if (result.txtOk) "✓ پاسخ‌های متنی لازم برای تونل را رد می‌کند" else "• پاسخ‌های متنی لازم برای تونل را رد نکرد")
             if (result.domainOk) {
                 appendLine(
                     "✓ برای دامنه تونل خودت تأیید شد" +
@@ -3231,13 +3235,13 @@ private fun DnsHunterApp(
                     Spacer(modifier = Modifier.height(10.dp))
                     TriggerSection(
                         title = "جواب واقعی ریزالور (تخصصی، اختیاری)",
-                        subtitle = "رکوردهای واقعی A و TXT و دامنه تونل",
+                        subtitle = "جواب خام، فقط برای بررسی دقیق‌تر",
                         icon = "domain"
                     ) {
                         PanelCard(modifier = Modifier.fillMaxWidth()) {
                             Column {
                                 Text(
-                                    "برای کاربر ساده لازم نیست؛ فقط اگر می‌خواهی ببینی جواب سالم است یا مسموم.",
+                                    "برای کاربر ساده لازم نیست؛ فقط اگر می‌خواهی خودت جواب خام را ببینی و مطمئن شوی جعلی نیست.",
                                     fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
                                 )
                                 Spacer(modifier = Modifier.height(7.dp))
@@ -3494,7 +3498,7 @@ private fun SplashScreen() {
             WaveTitle(fontSize = if (compactHeight) 32.sp else 46.sp, amplitude = 3.dp)
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "اسکنر ریزالور DNS",
+                text = "اسکنر ریزالور \u2066DNS\u2069",
                 color = Color.White.copy(alpha = 0.88f),
                 fontSize = 14.sp,
                 fontWeight = FontWeight.ExtraBold
@@ -3516,9 +3520,9 @@ private fun GuideDialog(onClose: () -> Unit) {
     val palette = LocalPalette.current
     var page by remember { mutableIntStateOf(0) }
     val pages = listOf(
-        "۱. VPN را خاموش کن" to "قبل از اسکن، VPN و برنامه‌های تونل را خاموش کن تا نتیجه مال شبکه واقعی خودت باشد.",
+        "۱. \u2066VPN\u2069 را خاموش کن" to "قبل از اسکن، \u2066VPN\u2069 و برنامه‌های تونل را خاموش کن تا نتیجه مال شبکه واقعی خودت باشد.",
         "۲. اسکن بزن و صبر کن" to "دکمه سبز را بزن. سالم‌ها همان لحظه زیر نوار پیشرفت می‌آیند؛ اسکن کامل چند دقیقه طول می‌کشد.",
-        "۳. بهترین‌ها را کپی کن" to "در صفحه نتیجه «کپی ۱۰ بهترین» را بزن، بعد لیست کپی‌شده را در SlipNet یا WhiteDNS بگذار."
+        "۳. بهترین‌ها را کپی کن" to "در صفحه نتیجه «کپی ۱۰ بهترین» را بزن، بعد لیست کپی‌شده را در \u2066SlipNet\u2069 یا \u2066WhiteDNS\u2069 بگذار."
     )
     Box(
         modifier = Modifier
@@ -3535,7 +3539,7 @@ private fun GuideDialog(onClose: () -> Unit) {
         PanelCard(modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp)) {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    "به DNS Hunter خوش آمدی",
+                    "به \u2066DNS Hunter\u2069 خوش آمدی",
                     fontSize = 17.sp, fontWeight = FontWeight.Black, color = palette.ink
                 )
                 Spacer(modifier = Modifier.height(10.dp))
@@ -3662,15 +3666,15 @@ private fun ScanScreen(
     val scope = rememberCoroutineScope()
     val compactHeight = LocalCompactHeight.current
     val scanTips = listOf(
-        "قبل از اسکن، VPN را خاموش کن تا نتیجه شبکه خودت را بگیری.",
-        "«وضعیت شبکه من» ساده می‌گوید پورت ۵۳ باز است یا نه و هایجک دیده می‌شود یا نه؛ جزئیات تخصصی‌اش اختیاری و داخل تریگر است.",
-        "«تست سریع DNSهای معروف» برای انتخاب فوری است؛ برای پیدا کردن بهترین ریزالور همین شبکه، اسکن اصلی دقیق‌تر است.",
+        "قبل از اسکن، \u2066VPN\u2069 را خاموش کن تا نتیجه شبکه خودت را بگیری.",
+        "«وضعیت شبکه من» به زبان ساده می‌گوید راه اسکن باز است یا نه و جواب جعلی دیده می‌شود یا نه؛ جزئیات بیشترش اختیاری است.",
+        "«تست سریع \u2066DNS\u2069 های معروف» برای انتخاب فوری است؛ برای پیدا کردن بهترین ریزالور همین شبکه، اسکن اصلی دقیق‌تر است.",
         "برای وای‌فای و دیتای گوشی جدا اسکن بزن؛ سالم هر شبکه فرق می‌کند.",
         "اسکن سریع بخشی از لیست را زودتر بررسی می‌کند؛ اسکن کامل همه لیست را دقیق‌تر و کندتر.",
         "وسط اسکن می‌توانی بروی برنامه دیگر؛ اسکن ادامه دارد. اعلان پیشرفت فقط بیرون برنامه می‌آید و وقتی برگردی پنهان می‌شود.",
         "اگر اسکن را متوقف کردی، با «ادامه اسکن از همان‌جا» از همان نقطه ادامه می‌دهد.",
         "اگر همین پیدا‌شده‌ها کافی است، «پایان و دیدن نتیجه‌ها» بقیه را رد می‌کند و فقط همان‌ها را به نتیجه می‌برد.",
-        "اگر کانفیگت دامنه تونل دارد، قبل از اسکن از تنظیمات واردش کن؛ آن‌وقت هر ریزالور با پرسش‌های رمزگذاری‌شده زیر دامنه خودت تست می‌شود و فقط جواب واقعی از دامنه‌ات نشان تأیید می‌گیرد. بدون دامنه، اسکن عمومی است."
+        "اگر کانفیگت دامنه تونل دارد، قبل از اسکن از تنظیمات واردش کن؛ آن‌وقت هر ریزالور با پرسش‌های شبیه تونل زیر دامنه خودت تست می‌شود و فقط اگر جواب واقعی از دامنه‌ات برگردد نشان تأیید می‌گیرد. بدون دامنه، اسکن عمومی است."
     )
     Column(
         modifier = Modifier
@@ -3752,15 +3756,14 @@ private fun ScanScreen(
                         Text(
                             when {
                                 checkingNetwork -> "در حال بررسی ساده شبکه…"
-                                networkCheck == null -> "قبل اسکن ببین پورت ۵۳ و هایجک چه وضعی دارند."
+                                networkCheck == null -> "قبل از اسکن ببین راه اسکن باز است یا نه و جواب جعلی می‌آید یا نه."
                                 else -> {
                                     val check = networkCheck
-                                    "UDP ۵۳ " + if (check.udp53Ok) "باز" else "بسته/بی‌پاسخ" +
-                                        " · TCP ۵۳ " + if (check.tcp53Ok) "باز" else "بسته/بی‌پاسخ" +
-                                        " · هایجک: " + when (check.hijackState) {
-                                            "clean" -> "دیده نشد ✓"
-                                            "suspicious" -> "مشکوک ⚠"
-                                            else -> "نامعلوم"
+                                    (if (check.udp53Ok) "راه اسکن باز است ✓" else "راه اسکن بسته است یا جواب نمی‌دهد ⚠") +
+                                        " · " + when (check.hijackState) {
+                                            "clean" -> "جواب جعلی دیده نشد ✓"
+                                            "suspicious" -> "جواب جعلی مشکوک است ⚠"
+                                            else -> "جواب جعلی معلوم نشد"
                                         }
                                 }
                             },
@@ -3784,31 +3787,36 @@ private fun ScanScreen(
                     if (!check.udp53Ok) {
                         Spacer(modifier = Modifier.height(5.dp))
                         Text(
-                            "UDP ۵۳ جواب نداد؛ اسکن ریزالور روی این شبکه سخت می‌شود. VPN را خاموش کن یا شبکه را عوض کن.",
+                            "راه اصلی اسکن روی این شبکه جواب نداد؛ پیدا کردن ریزالور سخت می‌شود. \u2066VPN\u2069 را خاموش کن یا شبکه را عوض کن.",
                             fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.warningText
                         )
                     }
                     Spacer(modifier = Modifier.height(7.dp))
                     TriggerSection(
-                        title = "جزئیات شبکه (تخصصی، اختیاری)",
-                        subtitle = "DNS فعلی گوشی و معنی نتیجه",
+                        title = "جزئیات بیشتر (اختیاری)",
+                        subtitle = "نشانی فعلی گوشی و معنی ساده نتیجه",
                         icon = "domain"
                     ) {
                         PanelCard(modifier = Modifier.fillMaxWidth()) {
                             Column {
                                 Text(
-                                    "DNS فعلی گوشی: " +
-                                        if (check.currentDns.isEmpty()) "خوانده نشد" else check.currentDns.joinToString(" · "),
+                                    "نشانی \u2066DNS\u2069 فعلی گوشی: " +
+                                        if (check.currentDns.isEmpty()) {
+                                            "خوانده نشد"
+                                        } else {
+                                            check.currentDns.joinToString(" · ") { ltrText(it) }
+                                        } +
+                                        "\nیعنی گوشی الان برای پیدا کردن نشانی سایت‌ها از این‌ها می‌پرسد.",
                                     fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
                                 )
                                 if (check.pingMs >= 0) {
                                     Text(
-                                        "پینگ DNS معروف: ${fa(check.pingMs)} میلی‌ثانیه",
+                                        "سرعت جواب یک \u2066DNS\u2069 معروف: ${fa(check.pingMs)} میلی‌ثانیه؛ عدد کمتر یعنی سریع‌تر.",
                                         fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
                                     )
                                 }
                                 Text(
-                                    "UDP ۵۳ برای اسکن و تونل DNS لازم است. TCP ۵۳ بسته بودن به‌تنهایی اسکن را خراب نمی‌کند. هایجک مشکوک یعنی برای دامنه ناموجود جواب جعلی برگشته است.",
+                                    "• راه اصلی اسکن (\u2066UDP ۵۳\u2069) برای پیدا کردن ریزالور و تونل لازم است؛ اگر باز باشد یعنی اسکن راه دارد.\n• راه دوم (\u2066TCP ۵۳\u2069) اگر بسته باشد، به‌تنهایی مشکلی نیست و اسکن را خراب نمی‌کند.\n• جواب جعلی یعنی شبکه برای یک نشانیِ وجودنداشته، جواب ساختگی داده است؛ اگر مشکوک باشد، به نتیجه‌ها کمتر اعتماد کن.",
                                     fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
                                 )
                             }
@@ -3817,7 +3825,7 @@ private fun ScanScreen(
                 }
                 Spacer(modifier = Modifier.height(7.dp))
                 TactileButton(
-                    text = if (testingFamous) "در حال تست DNSهای معروف…" else "تست سریع DNSهای معروف",
+                    text = if (testingFamous) "در حال تست \u2066DNS\u2069 های معروف…" else "تست سریع \u2066DNS\u2069 های معروف",
                     background = palette.softBg,
                     lip = palette.softBorder,
                     textColor = palette.softText,
@@ -3849,7 +3857,7 @@ private fun ScanScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                famous.name,
+                                ltrText(famous.name),
                                 fontSize = 12.sp, fontWeight = FontWeight.Black, color = palette.ink
                             )
                             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -3863,7 +3871,7 @@ private fun ScanScreen(
                                 if (result == null) {
                                     "بدون پاسخ"
                                 } else {
-                                    "${fa(result.pingMs)}ms · ${result.quality} ${fa(result.score)}" +
+                                    "${faMs(result.pingMs)} · ${result.quality} ${fa(result.score)}" +
                                         if (result.domainOk) " · ✓ دامنه" else ""
                                 },
                                 fontSize = 11.sp,
@@ -4039,10 +4047,10 @@ private fun ScanScreen(
                         color = palette.muted
                     )
                 }
-                if (networkLabel == "VPN روشن است") {
+                if (networkLabel == "\u2066VPN\u2069 روشن است") {
                     Spacer(modifier = Modifier.height(7.dp))
                     Text(
-                        "برای نتیجه درست، اول VPN را خاموش کن و بعد اسکن بزن.",
+                        "برای نتیجه درست، اول \u2066VPN\u2069 را خاموش کن و بعد اسکن بزن.",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = palette.warningText
@@ -4287,10 +4295,10 @@ private fun ResultsScreen(
         "روی هر ریزالور بزن تا آی‌پی‌اش کپی شود؛ ستاره کنارش آن را علاقه‌مندی می‌کند.",
         "روی برچسب «عالی / خوب / متوسط» بزن تا ببینی امتیازش از کجا آمده.",
         "دکمه سبز «کپی ۱۰ بهترین» را با همان فیلترهای فعال کپی می‌کند.",
-        "آیکون لغزنده فیلترهاست (پینگ، کیفیت، علاقه‌مندی و جست‌وجو)؛ آیکون اشتراک گزینه‌هاست (کپی همه، خروجی txt، اشتراک، گزارش مرتب و تست سریع).",
+        "آیکون لغزنده فیلترهاست (پینگ، کیفیت، علاقه‌مندی و جست‌وجو)؛ آیکون اشتراک گزینه‌هاست (کپی همه، خروجی \u2066txt\u2069، اشتراک، گزارش مرتب و تست سریع).",
         "اگر اینترنت ملی است و فقط پیامک کار می‌کند، از گزینه‌ها «کد پیامکی ۱۰ بهترین» را بفرست؛ گیرنده همان کد را در تنظیمات ← لیست ریزالورها ← وارد کردن می‌چسباند.",
-        "بهترین‌ها را در SlipNet یا WhiteDNS بگذار و همان‌جا تست نهایی را بگیر.",
-        "اگر کانفیگت دامنه تونل دارد حتماً از تنظیمات واردش کن؛ اسکن با همان دامنه تست می‌شود و فقط ریزالورهایی نشان «برای دامنه‌ات تأیید شد» می‌گیرند که جواب واقعی از دامنه‌ات برگردانند. بدون دامنه اسکن عمومی است و برای DNSTT تضمینی نیست."
+        "بهترین‌ها را در \u2066SlipNet\u2069 یا \u2066WhiteDNS\u2069 بگذار و همان‌جا تست نهایی را بگیر.",
+        "اگر کانفیگت دامنه تونل دارد حتماً از تنظیمات واردش کن؛ اسکن با همان دامنه تست می‌شود و فقط ریزالورهایی نشان «برای دامنه‌ات تأیید شد» می‌گیرند که جواب واقعی از دامنه‌ات برگردانند. بدون دامنه اسکن عمومی است و برای تونل تضمینی نیست."
     )
     // عوض‌کردن فیلتر یا جست‌وجو یعنی شروع از اول لیست.
     LaunchedEffect(pingLimit, qualityFilter, sortByPing, search, favoritesOnly, domainOnly) {
@@ -4342,7 +4350,7 @@ private fun ResultsScreen(
         ) {
             Text(
                 "${fa(filtered.size)} ریزالور سالم · روی هرکدام بزن تا آی‌پی‌اش کپی شود." +
-                    if (hijackedCount > 0) " ${fa(hijackedCount)} هایجک‌کننده حذف شد." else "",
+                    if (hijackedCount > 0) " ${fa(hijackedCount)} ریزالور با جواب جعلی حذف شد." else "",
                 fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted,
                 maxLines = if (compactHeight) 1 else 2,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
@@ -4674,7 +4682,7 @@ private fun ResultsScreen(
                         if (best != null) {
                             onCopyIps(
                                 listOf(best.ip),
-                                "بهترین ریزالور کپی شد: ${best.ip}"
+                                "بهترین ریزالور کپی شد: ${ltrText(best.ip)}"
                             )
                         }
                     },
@@ -4700,7 +4708,7 @@ private fun ResultsScreen(
                         enabled = filtered.isNotEmpty()
                     )
                     TactileButton(
-                        text = "خروجی txt",
+                        text = "خروجی \u2066txt\u2069",
                         background = palette.softBg,
                         lip = palette.softBorder,
                         textColor = palette.softText,
@@ -4819,7 +4827,7 @@ private fun ResultsScreen(
                     ResolverRow(
                         result,
                         onClick = {
-                            onCopyIps(listOf(result.ip), "کپی شد: ${result.ip}")
+                            onCopyIps(listOf(result.ip), "کپی شد: ${ltrText(result.ip)}")
                         },
                         isFavorite = favorites.any { it.ip == result.ip },
                         onToggleFavorite = onToggleFavorite,
@@ -4988,7 +4996,7 @@ private fun HistoryScreen(
                                     val best = record.results.firstOrNull()
                                     if (best != null) {
                                         Text(
-                                            "بهترین پینگ ${fa(record.results.minOf { it.pingMs })}ms",
+                                            "بهترین سرعت جواب ${faMs(record.results.minOf { it.pingMs })}",
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = palette.muted
@@ -5020,7 +5028,7 @@ private fun HistoryScreen(
                             if (record.hijackedCount > 0) {
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    "${fa(record.hijackedCount)} هایجک‌کننده حذف شده بود.",
+                                    "${fa(record.hijackedCount)} ریزالور با جواب جعلی حذف شده بود.",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = palette.warningText
@@ -5106,9 +5114,9 @@ private fun SettingsScreen(
     var openSection by rememberSaveable { mutableStateOf("") }
     val settingsTips = listOf(
         "ظاهر برنامه را خودکار، روشن یا تیره کن؛ «فونت و دکمه بزرگ» خواندن و زدن را راحت‌تر می‌کند.",
-        "دامنه تونل اختیاری است و بیشتر کاربرها ندارند؛ خالی بماند اسکن عمومی کار می‌کند. اگر کانفیگت دامنه داده همان را بچسبان تا تست وابسته به دامنه‌ات شود، نه دامنه‌هایی مثل google.com.",
+        "دامنه تونل اختیاری است و بیشتر کاربرها ندارند؛ خالی بماند اسکن عمومی کار می‌کند. اگر کانفیگت دامنه داده همان را بچسبان تا تست وابسته به دامنه‌ات شود، نه دامنه‌هایی مثل \u2066google.com\u2069.",
         "اگر اینترنت قطع یا ملی است، از «لیست ریزالورها ← آماده آفلاین» استفاده کن؛ همه رنج‌ها داخل برنامه‌اند و می‌توانی فقط یک بسته را اسکن کنی یا با لیست فعلی ترکیبش کنی. آخرین اسکن و علاقه‌مندی‌ها هم منبع آماده‌اند.",
-        "در «لیست ریزالورها ← وارد کردن» وقتی اینترنت هست به‌روز کن یا لیست خودت را با چسباندن، رنج آی‌پی، فایل txt/csv/json یا نشانی https وارد کن؛ کد پیامکی DH1 را هم همان‌جا بچسبان. خروجی و اشتراک لیست فعلی آفلاین هم کار می‌کند و «پاک کردن لیست من» تو را به همه رنج‌ها برمی‌گرداند.",
+        "در «لیست ریزالورها ← وارد کردن» وقتی اینترنت هست به‌روز کن یا لیست خودت را با چسباندن، رنج آی‌پی، فایل \u2066txt/csv/json\u2069 یا نشانی \u2066https\u2069 وارد کن؛ کد پیامکی \u2066DH1\u2069 را هم همان‌جا بچسبان. خروجی و اشتراک لیست فعلی آفلاین هم کار می‌کند و «پاک کردن لیست من» تو را به همه رنج‌ها برمی‌گرداند.",
         "از تاریخچه و علاقه‌مندی‌ها پشتیبان بگیر تا با عوض کردن گوشی برشان گردانی؛ «راهنمای شروع» هم آموزش اولین اجرا را دوباره نشان می‌دهد."
     )
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -5245,7 +5253,7 @@ private fun SettingsScreen(
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    "اگر گوشی اسکن پس‌زمینه را می‌کشد، اعلان را روشن کن و در تنظیمات باتری برای DNS Hunter حالت بدون محدودیت را انتخاب کن.",
+                    "اگر گوشی اسکن پس‌زمینه را می‌کشد، اعلان را روشن کن و در تنظیمات باتری برای \u2066DNS Hunter\u2069 حالت بدون محدودیت را انتخاب کن.",
                     fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
                 )
             }
@@ -5269,7 +5277,7 @@ private fun SettingsScreen(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    "اگر کانفیگ یا سرویس‌دهنده‌ات دامنه داده، همان را اینجا بچسبان تا اسکن وابسته به دامنه‌ات شود: پرسش‌های رمزگذاری‌شده زیر دامنه‌ات از هر ریزالور فرستاده می‌شود و فقط جواب واقعی از سرور دامنه‌ات نشان «برای دامنه‌ات تأیید شد» می‌گیرد. دامنه‌های عمومی مثل google.com فایده‌ای ندارند. این تست دست‌دادن کامل تونل نیست، چون کلید تونلت را ندارد.",
+                    "اگر کانفیگ یا سرویس‌دهنده‌ات دامنه داده، همان را اینجا بچسبان تا اسکن وابسته به دامنه‌ات شود: پرسش‌های شبیه تونل زیر دامنه‌ات از هر ریزالور فرستاده می‌شود و فقط اگر جواب واقعی از سرور دامنه‌ات برگردد نشان «برای دامنه‌ات تأیید شد» می‌گیرد. دامنه‌های عمومی مثل \u2066google.com\u2069 فایده‌ای ندارند. این تست اتصال کامل تونل نیست، چون کلید تونلت را ندارد.",
                     fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.muted
                 )
                 Spacer(modifier = Modifier.height(8.dp))
@@ -5506,7 +5514,7 @@ private fun SettingsScreen(
                             if (customCount > 0) {
                                 "الان لیست خودت فعال است: ${fa(customCount)} ریزالور."
                             } else {
-                                "آی‌پی، رنج مثل 185.51.200.0/24 یا 1.2.3.1-50، لیست CSV و JSON، نشانی https فایل لیست یا کد پیامکی DH1 را بچسبان؛ اسکن بعدی فقط روی همان‌ها است."
+                                "آی‌پی، رنج مثل 185.51.200.0/24 یا 1.2.3.1-50، لیست CSV و JSON، نشانی https فایل لیست یا کد پیامکی \u2066DH1\u2069 را بچسبان؛ اسکن بعدی فقط روی همان‌ها است."
                             },
                             fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
                         )
@@ -5557,7 +5565,7 @@ private fun SettingsScreen(
                         }
                         Spacer(modifier = Modifier.height(7.dp))
                         TactileButton(
-                            text = "وارد کردن از فایل txt / csv / json",
+                            text = "وارد کردن از فایل \u2066txt / csv / json\u2069",
                             background = palette.softBg,
                             lip = palette.softBorder,
                             textColor = palette.softText,
@@ -5711,7 +5719,7 @@ private fun SettingsScreen(
         Spacer(modifier = Modifier.height(10.dp))
         TriggerSection(
             title = "راهنما و درباره برنامه",
-            subtitle = "نسخه ${fa(BuildConfig.VERSION_NAME)} · ساخته $CreatorName",
+            subtitle = "نسخه ${ltrText(fa(BuildConfig.VERSION_NAME))} · ساخته ${ltrText(CreatorName)}",
             icon = "about",
             open = openSection == "about",
             onOpenChange = { openSection = if (it) "about" else "" }
@@ -5719,7 +5727,7 @@ private fun SettingsScreen(
             PanelCard(modifier = Modifier.fillMaxWidth()) {
                 Column {
                     Text(
-                        "DNS Hunter نسخه ${fa(BuildConfig.VERSION_NAME)}",
+                        "\u2066DNS Hunter\u2069 نسخه ${ltrText(fa(BuildConfig.VERSION_NAME))}",
                         fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = palette.ink
                     )
                     Spacer(modifier = Modifier.height(4.dp))
@@ -5729,7 +5737,7 @@ private fun SettingsScreen(
                     )
                     Spacer(modifier = Modifier.height(7.dp))
                     Text(
-                        "اگر کانفیگت دامنه تونل دارد از بخش «دامنه تونل (اختیاری)» واردش کن تا اسکن با همان دامنه انجام شود؛ بدون دامنه نتیجه عمومی است و برای DNSTT تضمینی نیست.",
+                        "اگر کانفیگت دامنه تونل دارد از بخش «دامنه تونل (اختیاری)» واردش کن تا اسکن با همان دامنه انجام شود؛ بدون دامنه نتیجه عمومی است و برای تونل تضمینی نیست.",
                         fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
                     )
                     Spacer(modifier = Modifier.height(8.dp))
