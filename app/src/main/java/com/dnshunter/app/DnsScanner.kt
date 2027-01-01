@@ -125,6 +125,23 @@ object DnsScanner {
         value.trim().lowercase().removePrefix("https://")
             .removePrefix("http://").substringBefore("/").trimEnd('.')
 
+    /** دامنه‌های عمومی معروف؛ برای تست تونل فایده‌ای ندارند. */
+    fun isPublicDomain(value: String): Boolean {
+        val domain = cleanDomain(value).removePrefix("www.")
+        val known = setOf(
+            "google.com", "youtube.com", "instagram.com", "telegram.org",
+            "whatsapp.com", "facebook.com", "twitter.com", "x.com",
+            "github.com", "microsoft.com", "apple.com", "amazon.com",
+            "cloudflare.com", "wikipedia.org", "yahoo.com", "bing.com",
+            "aparat.com", "digikala.com", "varzesh3.com"
+        )
+        return known.any { domain == it || domain.endsWith(".$it") }
+    }
+
+    /** دامنه مؤثر تونل: فقط دامنه معتبرِ غیرعمومی؛ وگرنه اسکن بدون دامنه. */
+    fun effectiveTunnelDomain(value: String): String? =
+        cleanDomain(value).takeIf { isValidDomain(it) && !isPublicDomain(it) }
+
     fun isValidIpv4(value: String): Boolean {
         val parts = value.split(".")
         if (parts.size != 4) return false
@@ -335,7 +352,7 @@ object DnsScanner {
         // جواب معتبر برگردد؛ این رسیدن به دامنه است، نه تضمین اتصال تونل.
         var domainOk = false
         val cleanDomain = tunnelDomain?.let { cleanDomain(it) }
-        if (!cleanDomain.isNullOrEmpty() && isValidDomain(cleanDomain)) {
+        if (!cleanDomain.isNullOrEmpty() && isValidDomain(cleanDomain) && !isPublicDomain(cleanDomain)) {
             val domainResponse = query(
                 ip, "t-$nonce.$cleanDomain", TYPE_A, null,
                 DEEP_TIMEOUT_MS, activeSockets, cancelled

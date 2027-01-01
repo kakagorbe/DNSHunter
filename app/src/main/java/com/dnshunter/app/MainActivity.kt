@@ -1108,7 +1108,8 @@ private fun ResolverRow(
     onClick: (() -> Unit)? = null,
     isFavorite: Boolean = false,
     onToggleFavorite: ((ResolverResult) -> Unit)? = null,
-    onQualityClick: ((ResolverResult) -> Unit)? = null
+    onQualityClick: ((ResolverResult) -> Unit)? = null,
+    showDomainBadge: Boolean = false
 ) {
     val palette = LocalPalette.current
     val copyHaptic = rememberButtonHaptic(KeySound.COPY)
@@ -1200,7 +1201,7 @@ private fun ResolverRow(
                 )
             }
         }
-        if (result.domainOk) {
+        if (showDomainBadge && result.domainOk) {
             Spacer(modifier = Modifier.height(4.dp))
             Box(
                 modifier = Modifier
@@ -1646,7 +1647,7 @@ private fun DnsHunterApp(
                         }
                     },
                     onlyIps = onlyIps ?: customResolvers.takeIf { it.isNotEmpty() },
-                    tunnelDomain = tunnelDomain.takeIf { DnsScanner.isValidDomain(it) },
+                    tunnelDomain = DnsScanner.effectiveTunnelDomain(tunnelDomain),
                     quick = quickMode,
                     skipIps = skipIps,
                     seedAlive = seedAlive,
@@ -1734,7 +1735,7 @@ private fun DnsHunterApp(
                     },
                     onFound = { },
                     onlyIps = top.map { it.ip },
-                    tunnelDomain = tunnelDomain.takeIf { DnsScanner.isValidDomain(it) }
+                    tunnelDomain = DnsScanner.effectiveTunnelDomain(tunnelDomain)
                 )
                 viewingRecord = null
                 results = outcome.results
@@ -1869,7 +1870,8 @@ private fun DnsHunterApp(
                     onToggleFavorite = { toggleFavorite(it) },
                     retesting = retesting,
                     onQuickRetest = { quickRetest(shownResults) },
-                    hasDomainResults = shownResults.any { it.domainOk },
+                    hasDomainResults = DnsScanner.effectiveTunnelDomain(tunnelDomain) != null &&
+                        shownResults.any { it.domainOk },
                     onQualityClick = { qualityInfo = it },
                     onShareReport = {
                         val top = shownResults.take(10)
@@ -3238,7 +3240,8 @@ private fun ResultsScreen(
                     "روی برچسب «عالی / خوب / متوسط» بزن تا ببینی امتیازش از کجا آمده.",
                     "دکمه سبز «کپی ۱۰ بهترین» را با همان فیلترهای فعال کپی می‌کند.",
                     "آیکون لغزنده فیلترهاست (پینگ، کیفیت، علاقه‌مندی و جست‌وجو)؛ آیکون اشتراک گزینه‌هاست (کپی همه، خروجی txt، اشتراک و تست سریع).",
-                    "بهترین‌ها را در SlipNet یا WhiteDNS بگذار و همان‌جا تست نهایی را بگیر."
+                    "بهترین‌ها را در SlipNet یا WhiteDNS بگذار و همان‌جا تست نهایی را بگیر.",
+                    "دامنه تونل لازم نیست؛ بیشتر کاربرها ندارند و اسکن بدون آن کامل است. فقط اگر کانفیگت دامنه داده، از تنظیمات واردش کن تا نشان «به دامنه‌ات می‌رسد» بیاید."
                 )
             )
             Spacer(modifier = Modifier.weight(1f))
@@ -3264,7 +3267,8 @@ private fun ResultsScreen(
                         },
                         isFavorite = favorites.any { it.ip == result.ip },
                         onToggleFavorite = onToggleFavorite,
-                        onQualityClick = onQualityClick
+                        onQualityClick = onQualityClick,
+                        showDomainBadge = hasDomainResults
                     )
                 }
             }
@@ -3629,13 +3633,14 @@ private fun SettingsScreen(
 
         Spacer(modifier = Modifier.height(9.dp))
 
-        PanelCard(modifier = Modifier.fillMaxWidth()) {
-            Column {
+        TriggerSection(title = "دامنه تونل (اختیاری)") {
+            PanelCard(modifier = Modifier.fillMaxWidth()) {
+                Column {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("دامنه تونل", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = palette.ink)
+                    Text("دامنه تونل (اختیاری)", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = palette.ink)
                     Text(
                         "اختیاری",
                         fontSize = 13.sp,
@@ -3644,6 +3649,16 @@ private fun SettingsScreen(
                     )
                 }
                 Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    "بیشتر کاربرها دامنه تونل ندارند؛ اگر نداری همین‌جا خالی بماند. اسکن بدون دامنه هم کامل و درست کار می‌کند و بهترین ریزالورها را پیدا می‌کند.",
+                    fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    "فقط اگر کانفیگ یا سرویس‌دهنده‌ات یک دامنه داده، همان را اینجا بچسبان. دامنه‌های عمومی مثل google.com برای این تست فایده‌ای ندارند.",
+                    fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                )
+                Spacer(modifier = Modifier.height(8.dp))
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     OutlinedTextField(
                         value = tunnelDomain,
@@ -3677,6 +3692,34 @@ private fun SettingsScreen(
                     shadowDepth = 3.dp,
                     pressDepth = 2.dp
                 )
+                if (DnsScanner.isPublicDomain(tunnelDomain)) {
+                    Spacer(modifier = Modifier.height(7.dp))
+                    Text(
+                        "این دامنه عمومی است و برای تست تونل فایده‌ای ندارد؛ در اسکن حساب نمی‌شود. اگر دامنه کانفیگ نداری، خالی‌اش کن.",
+                        fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.dangerText
+                    )
+                }
+                if (tunnelDomain.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(7.dp))
+                    TactileButton(
+                        text = "پاک کردن دامنه",
+                        background = palette.softBg,
+                        lip = palette.softBorder,
+                        textColor = palette.dangerText,
+                        onClick = { onDomainChange("") },
+                        modifier = Modifier.fillMaxWidth(),
+                        height = 44.dp, radius = 12.dp, fontSize = 13f,
+                        shadowDepth = 3.dp, pressDepth = 2.dp
+                    )
+                }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(9.dp))
+
+        PanelCard(modifier = Modifier.fillMaxWidth()) {
+            Column {
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -3722,7 +3765,7 @@ private fun SettingsScreen(
                 )
                 Spacer(modifier = Modifier.height(7.dp))
                 Text(
-                    "اگر دامنه تونلت را بدهی، در اسکن بعدی مشخص می‌شود کدام ریزالورها به آن می‌رسند. این رسیدن به دامنه است، نه تضمین اتصال.",
+                    "دامنه تونل لازم نیست؛ فقط اگر کانفیگت دامنه داده از بخش «دامنه تونل (اختیاری)» واردش کن تا در اسکن بعدی رسیدن به آن مشخص شود، هرچند تضمین اتصال نیست.",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = palette.muted
@@ -3879,7 +3922,7 @@ private fun SettingsScreen(
         TipsCard(
             listOf(
                 "ظاهر برنامه را خودکار، روشن یا تیره کن؛ «فونت و دکمه بزرگ» خواندن و زدن را راحت‌تر می‌کند.",
-                "دامنه تونل اختیاری است؛ اگر بدهی، در اسکن بعدی مشخص می‌شود کدام ریزالورها به آن می‌رسند، ولی تضمین اتصال نیست.",
+                "دامنه تونل اختیاری است و بیشتر کاربرها ندارند؛ خالی بماند اسکن کامل کار می‌کند. فقط اگر کانفیگت دامنه داده همان را بچسبان، نه دامنه‌هایی مثل google.com.",
                 "لیست ریزالورها را از اینترنت به‌روز کن یا لیست خودت را از فایل txt و چسباندن وارد کن؛ «پاک کردن لیست من» تو را به لیست پیش‌فرض برمی‌گرداند.",
                 "از تاریخچه و علاقه‌مندی‌ها پشتیبان بگیر تا با عوض کردن گوشی برشان گردانی؛ «راهنمای شروع» هم آموزش اولین اجرا را دوباره نشان می‌دهد."
             )
