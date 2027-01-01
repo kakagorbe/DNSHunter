@@ -4684,57 +4684,49 @@ private fun SettingsScreen(
         Spacer(modifier = Modifier.height(10.dp))
 
         TriggerSection(
-            title = "فهرست ریزالورها",
-            subtitle = (if (listUpdatedAt > 0) "به‌روز شده" else "داخلی") + " · ${fa(resolverCount)} ریزالور · $sourceLabel",
+            title = "لیست ریزالورها",
+            subtitle = "${fa(resolverCount)} ریزالور · $sourceLabel",
             icon = "list",
             open = openSection == "list",
             onOpenChange = { openSection = if (it) "list" else "" }
         ) {
-        PanelCard(modifier = Modifier.fillMaxWidth()) {
-            Column {
-                Text(
-                    if (listUpdatedAt > 0) "لیست به‌روز است؛ ${fa(resolverCount)} ریزالور آماده اسکن است." else "لیست داخلی برنامه فعال است؛ ${fa(resolverCount)} ریزالور آماده اسکن است.",
-                    fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.muted
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                TactileButton(
-                    text = if (updatingList) "در حال به‌روزرسانی…" else "به‌روزرسانی لیست از اینترنت",
-                    background = PrimaryBg,
-                    lip = PrimaryLip,
-                    onClick = onUpdateListOnline,
-                    modifier = Modifier.fillMaxWidth(),
-                    height = 44.dp, radius = 12.dp, fontSize = 13f,
-                    shadowDepth = 3.dp, pressDepth = 2.dp,
-                    enabled = !updatingList,
-                    loading = updatingList
-                )
-                if (listUpdatedAt > 0) {
-                    Spacer(modifier = Modifier.height(5.dp))
+            PanelCard(modifier = Modifier.fillMaxWidth()) {
+                Column {
                     Text(
-                        "آخرین به‌روزرسانی لیست: ${faDate(listUpdatedAt)}",
+                        "ساده است: ۱) انتخاب کن  ۲) استفاده کن  ۳) اسکن بزن",
+                        fontSize = 13.sp, fontWeight = FontWeight.Black, color = palette.ink
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        "الان این لیست فعال است: $sourceLabel · ${fa(resolverCount)} ریزالور. برای بیشتر کاربرها بسته پیشنهادی کافی است و بدون اینترنت هم کار می‌کند.",
                         fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
                     )
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    "لیست ریزالورها از پروژه findns (مجوز MIT) گرفته شده است.",
-                    fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
-                )
-            }
-        }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        TriggerSection(
-            title = "بسته‌های آماده آفلاین",
-            subtitle = "همه رنج‌ها داخل برنامه؛ بدون اینترنت هم آماده است",
-            icon = "offline",
-            open = openSection == "offline",
-            onOpenChange = { openSection = if (it) "offline" else "" }
-        ) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    val recommendedPack = offlinePacks.firstOrNull { it.id == "light" } ?: offlinePacks.firstOrNull()
+                    if (recommendedPack != null) {
+                        TactileButton(
+                            text = "استفاده از بسته پیشنهادی · ${fa(recommendedPack.ips.size)} ریزالور",
+                            background = SuccessBg,
+                            lip = SuccessLip,
+                            onClick = { onUseSource(recommendedPack.ips, recommendedPack.title, false) },
+                            modifier = Modifier.fillMaxWidth(),
+                            height = 48.dp, radius = 13.dp, fontSize = 13.5f,
+                            shadowDepth = 3.dp, pressDepth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.height(5.dp))
+                        Text(
+                            "بعدش فقط برو صفحه اسکن و دکمه شروع را بزن.",
+                            fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    TriggerSection(
+                        title = "آماده آفلاین",
+                        subtitle = "همه رنج‌ها داخل برنامه؛ بدون اینترنت",
+                        icon = "offline"
+                    ) {
             PanelCard(modifier = Modifier.fillMaxWidth()) {
-                var selectedPackId by rememberSaveable { mutableStateOf("all") }
+                var selectedPackId by rememberSaveable { mutableStateOf("light") }
                 val selectedPack = offlinePacks.firstOrNull { it.id == selectedPackId }
                 Column {
                     Text(
@@ -4747,7 +4739,9 @@ private fun SettingsScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             rowPacks.forEach { pack ->
                                 val active = pack.id == selectedPackId
-                                val packTitle = if (pack.id.startsWith("net-")) {
+                                val packTitle = if (pack.id == "light") {
+                                    "بسته سبک ⭐ پیشنهادی"
+                                } else if (pack.id.startsWith("net-")) {
                                     "رنج \u2066${pack.title.removePrefix("رنج ")}\u2069"
                                 } else pack.title
                                 TactileButton(
@@ -4819,50 +4813,42 @@ private fun SettingsScreen(
                             enabled = favoriteIps.isNotEmpty()
                         )
                     }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        TactileButton(
-                            text = "خروجی لیست فعلی",
-                            background = palette.softBg,
-                            lip = palette.softBorder,
-                            textColor = palette.softText,
-                            onClick = onExportCurrentList,
-                            modifier = Modifier.weight(1f),
-                            height = 40.dp, radius = 12.dp, fontSize = 11.5f,
-                            shadowDepth = 3.dp, pressDepth = 2.dp
-                        )
-                        TactileButton(
-                            text = "اشتراک لیست فعلی",
-                            background = palette.softBg,
-                            lip = palette.softBorder,
-                            textColor = palette.softText,
-                            onClick = onShareCurrentList,
-                            modifier = Modifier.weight(1f),
-                            height = 40.dp, radius = 12.dp, fontSize = 11.5f,
-                            shadowDepth = 3.dp, pressDepth = 2.dp
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(5.dp))
-                    Text(
-                        "خروجی و اشتراک آفلاین است؛ فایل را به گوشی دیگر بفرست و آنجا از «وارد کردن از فایل» بیاور.",
-                        fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
-                    )
                 }
             }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        TriggerSection(
-            title = "وارد کردن لیست ریزالور",
-            subtitle = if (customCount > 0) "لیست خودت فعال است · ${fa(customCount)} ریزالور" else "آی‌پی، رنج، فایل یا نشانی اینترنتی",
-            icon = "import",
-            open = openSection == "import",
-            onOpenChange = { openSection = if (it) "import" else "" }
-        ) {
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    TriggerSection(
+                        title = "وارد کردن",
+                        subtitle = if (customCount > 0) "لیست خودت فعال است · ${fa(customCount)} ریزالور" else "به‌روزرسانی، آی‌پی، رنج یا فایل",
+                        icon = "import"
+                    ) {
         PanelCard(modifier = Modifier.fillMaxWidth()) {
                     var importText by rememberSaveable { mutableStateOf("") }
                     Column {
+                TactileButton(
+                    text = if (updatingList) "در حال به‌روزرسانی…" else "به‌روزرسانی لیست از اینترنت",
+                    background = PrimaryBg,
+                    lip = PrimaryLip,
+                    onClick = onUpdateListOnline,
+                    modifier = Modifier.fillMaxWidth(),
+                    height = 44.dp, radius = 12.dp, fontSize = 13f,
+                    shadowDepth = 3.dp, pressDepth = 2.dp,
+                    enabled = !updatingList,
+                    loading = updatingList
+                )
+                if (listUpdatedAt > 0) {
+                    Spacer(modifier = Modifier.height(5.dp))
+                    Text(
+                        "آخرین به‌روزرسانی لیست: ${faDate(listUpdatedAt)}",
+                        fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    "لیست ریزالورها از پروژه findns (مجوز MIT) گرفته شده است.",
+                    fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                )
+                        Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             if (customCount > 0) {
                                 "الان لیست خودت فعال است: ${fa(customCount)} ریزالور."
@@ -4957,6 +4943,48 @@ private fun SettingsScreen(
                         }
                     }
                 }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    TriggerSection(
+                        title = "خروجی",
+                        subtitle = "فرستادن لیست فعلی به گوشی دیگر",
+                        icon = "list"
+                    ) {
+                        PanelCard(modifier = Modifier.fillMaxWidth()) {
+                            Column {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TactileButton(
+                            text = "خروجی لیست فعلی",
+                            background = palette.softBg,
+                            lip = palette.softBorder,
+                            textColor = palette.softText,
+                            onClick = onExportCurrentList,
+                            modifier = Modifier.weight(1f),
+                            height = 40.dp, radius = 12.dp, fontSize = 11.5f,
+                            shadowDepth = 3.dp, pressDepth = 2.dp
+                        )
+                        TactileButton(
+                            text = "اشتراک لیست فعلی",
+                            background = palette.softBg,
+                            lip = palette.softBorder,
+                            textColor = palette.softText,
+                            onClick = onShareCurrentList,
+                            modifier = Modifier.weight(1f),
+                            height = 40.dp, radius = 12.dp, fontSize = 11.5f,
+                            shadowDepth = 3.dp, pressDepth = 2.dp
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(5.dp))
+                    Text(
+                        "خروجی و اشتراک آفلاین است؛ فایل را به گوشی دیگر بفرست و آنجا از «وارد کردن از فایل» بیاور.",
+                        fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                    )
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -5005,8 +5033,8 @@ private fun SettingsScreen(
             tips = listOf(
                 "ظاهر برنامه را خودکار، روشن یا تیره کن؛ «فونت و دکمه بزرگ» خواندن و زدن را راحت‌تر می‌کند.",
                 "دامنه تونل اختیاری است و بیشتر کاربرها ندارند؛ خالی بماند اسکن عمومی کار می‌کند. اگر کانفیگت دامنه داده همان را بچسبان تا تست وابسته به دامنه‌ات شود، نه دامنه‌هایی مثل google.com.",
-                "اگر اینترنت قطع یا ملی است، از «بسته‌های آماده آفلاین» استفاده کن؛ همه رنج‌ها داخل برنامه‌اند و می‌توانی فقط یک بسته را اسکن کنی یا با لیست فعلی ترکیبش کنی. آخرین اسکن و علاقه‌مندی‌ها هم منبع آماده‌اند.",
-                "لیست ریزالورها را وقتی اینترنت هست به‌روز کن یا لیست خودت را با چسباندن، رنج آی‌پی، فایل txt/csv/json یا نشانی https وارد کن؛ خروجی و اشتراک لیست فعلی آفلاین هم کار می‌کند و «پاک کردن لیست من» تو را به همه رنج‌ها برمی‌گرداند.",
+                "اگر اینترنت قطع یا ملی است، از «لیست ریزالورها ← آماده آفلاین» استفاده کن؛ همه رنج‌ها داخل برنامه‌اند و می‌توانی فقط یک بسته را اسکن کنی یا با لیست فعلی ترکیبش کنی. آخرین اسکن و علاقه‌مندی‌ها هم منبع آماده‌اند.",
+                "در «لیست ریزالورها ← وارد کردن» وقتی اینترنت هست به‌روز کن یا لیست خودت را با چسباندن، رنج آی‌پی، فایل txt/csv/json یا نشانی https وارد کن؛ خروجی و اشتراک لیست فعلی آفلاین هم کار می‌کند و «پاک کردن لیست من» تو را به همه رنج‌ها برمی‌گرداند.",
                 "از تاریخچه و علاقه‌مندی‌ها پشتیبان بگیر تا با عوض کردن گوشی برشان گردانی؛ «راهنمای شروع» هم آموزش اولین اجرا را دوباره نشان می‌دهد."
             )
         )
