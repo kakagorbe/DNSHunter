@@ -1670,8 +1670,8 @@ private fun Header() {
             .border(1.dp, Color.White.copy(alpha = 0.10f), headerShape)
             .padding(horizontal = if (compactHeight) 14.dp else 16.dp)
             .padding(
-                top = topSafePadding() + if (compactHeight) 5.dp else 9.dp,
-                bottom = if (compactHeight) 8.dp else 11.dp
+                top = topSafePadding() + if (compactHeight) 5.dp else 7.dp,
+                bottom = if (compactHeight) 8.dp else 9.dp
             )
     ) {
         Canvas(modifier = Modifier.matchParentSize()) {
@@ -1697,7 +1697,7 @@ private fun Header() {
         ) {
             Column {
                 WaveTitle(
-                    fontSize = if (compactHeight) 25.sp else 31.sp,
+                    fontSize = if (compactHeight) 25.sp else 28.sp,
                     amplitude = if (compactHeight) 2.dp else 3.dp
                 )
                 if (!compactHeight) {
@@ -1716,7 +1716,7 @@ private fun Header() {
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .size(if (compactHeight) 42.dp else 54.dp)
+                    .size(if (compactHeight) 42.dp else 48.dp)
                     .shadow(6.dp, globeShape)
                     .clip(globeShape)
                     .border(1.5.dp, Gold.copy(alpha = 0.65f), globeShape)
@@ -3995,12 +3995,7 @@ private fun ScanScreen(
         } else {
         PanelCard(modifier = Modifier.fillMaxWidth()) {
             Column {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                Column {
                         Text(
                             "وضعیت شبکه من",
                             fontSize = 13.sp, fontWeight = FontWeight.Black, color = palette.ink
@@ -4022,19 +4017,6 @@ private fun ScanScreen(
                             fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
                         )
                     }
-                    TactileButton(
-                        text = if (checkingNetwork) "بررسی…" else if (networkCheck == null) "بررسی کن" else "دوباره",
-                        background = palette.softBg,
-                        lip = palette.softBorder,
-                        textColor = palette.softText,
-                        onClick = onCheckNetwork,
-                        modifier = Modifier.width(92.dp),
-                        height = 40.dp, radius = 12.dp, fontSize = 12.5f,
-                        shadowDepth = 3.dp, pressDepth = 2.dp,
-                        enabled = !checkingNetwork && !scanning,
-                        loading = checkingNetwork
-                    )
-                }
                 networkCheck?.let { check ->
                     if (!check.udp53Ok) {
                         Spacer(modifier = Modifier.height(5.dp))
@@ -4068,19 +4050,34 @@ private fun ScanScreen(
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(7.dp))
-                TactileButton(
-                    text = if (testingFamous) "در حال تست \u2066DNS\u2069 های معروف…" else "تست سریع \u2066DNS\u2069 های معروف",
-                    background = palette.softBg,
-                    lip = palette.softBorder,
-                    textColor = palette.softText,
-                    onClick = onTestFamous,
-                    modifier = Modifier.fillMaxWidth(),
-                    height = 42.dp, radius = 12.dp, fontSize = 12.5f,
-                    shadowDepth = 3.dp, pressDepth = 2.dp,
-                    enabled = !testingFamous && !scanning,
-                    loading = testingFamous
-                )
+                Spacer(modifier = Modifier.height(6.dp))
+                // نمونه ۷ «دو ستونه»: دو کار شبکه کنار هم، جمع‌وجور و هم‌قد.
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TactileButton(
+                        text = if (checkingNetwork) "بررسی…" else if (networkCheck == null) "بررسی کن" else "دوباره بررسی کن",
+                        background = palette.softBg,
+                        lip = palette.softBorder,
+                        textColor = palette.softText,
+                        onClick = onCheckNetwork,
+                        modifier = Modifier.weight(1f),
+                        height = 40.dp, radius = 12.dp, fontSize = 12f,
+                        shadowDepth = 3.dp, pressDepth = 2.dp,
+                        enabled = !checkingNetwork && !scanning,
+                        loading = checkingNetwork
+                    )
+                    TactileButton(
+                        text = if (testingFamous) "در حال تست…" else "تست \u2066DNS\u2069 معروف",
+                        background = palette.softBg,
+                        lip = palette.softBorder,
+                        textColor = palette.softText,
+                        onClick = onTestFamous,
+                        modifier = Modifier.weight(1f),
+                        height = 40.dp, radius = 12.dp, fontSize = 12f,
+                        shadowDepth = 3.dp, pressDepth = 2.dp,
+                        enabled = !testingFamous && !scanning,
+                        loading = testingFamous
+                    )
+                }
                 if (famousDns.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
@@ -4134,40 +4131,46 @@ private fun ScanScreen(
         PanelCard(modifier = Modifier.fillMaxWidth()) {
             Column {
                 if (!scanning) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // نمونه ۷ «دو ستونه»: نوع اسکن یک ستون، تعداد سالم ستون دیگر؛
+                    // همان رنگ و دکمه‌های تاکتایل، فقط جمع‌وجورتر.
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(modifier = Modifier.weight(0.85f)) {
                         TactileButton(
                             text = "اسکن سریع",
                             background = if (quickMode) PrimaryBg else palette.softBg,
                             lip = if (quickMode) PrimaryLip else palette.softBorder,
                             textColor = if (quickMode) Color.White else palette.softText,
                             onClick = { onQuickModeChange(true) },
-                            modifier = Modifier.weight(1f),
-                            height = 44.dp, radius = 12.dp, fontSize = 13f,
+                            modifier = Modifier.fillMaxWidth(),
+                            height = 40.dp, radius = 12.dp, fontSize = 12.5f,
                             shadowDepth = 3.dp, pressDepth = 2.dp
                         )
+                        Spacer(modifier = Modifier.height(6.dp))
                         TactileButton(
                             text = "اسکن کامل",
                             background = if (!quickMode) PrimaryBg else palette.softBg,
                             lip = if (!quickMode) PrimaryLip else palette.softBorder,
                             textColor = if (!quickMode) Color.White else palette.softText,
                             onClick = { onQuickModeChange(false) },
-                            modifier = Modifier.weight(1f),
-                            height = 44.dp, radius = 12.dp, fontSize = 13f,
+                            modifier = Modifier.fillMaxWidth(),
+                            height = 40.dp, radius = 12.dp, fontSize = 12.5f,
                             shadowDepth = 3.dp, pressDepth = 2.dp
                         )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            if (quickMode) "سریع: بخشی از لیست، زودتر تمام می‌شود." else "کامل: همه لیست، دقیق‌تر و کندتر.",
+                            fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                        )
                     }
-                    Text(
-                        if (quickMode) "سریع: بخشی از لیست، زودتر تمام می‌شود." else "کامل: همه لیست، دقیق‌تر و کندتر.",
-                        fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Column(modifier = Modifier.weight(1.15f)) {
                     Text(
                         "چند سالم می‌خوای؟",
                         fontSize = 12.sp, fontWeight = FontWeight.Black, color = palette.ink
                     )
                     Spacer(modifier = Modifier.height(5.dp))
+                    listOf(0 to "همه", 10 to "۱۰", 25 to "۲۵", 50 to "۵۰", 100 to "۱۰۰").chunked(3).forEach { chipRow ->
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(0 to "همه", 10 to "۱۰", 25 to "۲۵", 50 to "۵۰", 100 to "۱۰۰").forEach { (value, title) ->
+                        chipRow.forEach { (value, title) ->
                             val active = targetHealthy == value
                             TactileButton(
                                 text = title,
@@ -4176,12 +4179,15 @@ private fun ScanScreen(
                                 textColor = if (active) Color.White else palette.softText,
                                 onClick = { onTargetHealthyChange(value) },
                                 modifier = Modifier.weight(if (value == 0) 1.25f else 0.75f),
-                                height = 40.dp, radius = 999.dp, fontSize = 12.5f,
+                                height = 36.dp, radius = 999.dp, fontSize = 12f,
                                 shadowDepth = 3.dp, pressDepth = 2.dp
                             )
                         }
                     }
                     Spacer(modifier = Modifier.height(6.dp))
+                    }
+                    }
+                    }
                     var customTargetText by remember(targetHealthy) {
                         mutableStateOf(
                             if (targetHealthy > 0 && targetHealthy !in listOf(10, 25, 50, 100)) {
