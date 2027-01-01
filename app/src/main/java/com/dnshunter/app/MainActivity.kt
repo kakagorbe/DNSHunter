@@ -4738,23 +4738,32 @@ private fun SettingsScreen(
                 val selectedPack = offlinePacks.firstOrNull { it.id == selectedPackId }
                 Column {
                     Text(
-                        "همه رنج‌ها داخل خود برنامه‌اند؛ حتی اگر اینترنت ملی یا قطع باشد، بدون دانلود می‌توانی بسته انتخاب کنی یا از همه استفاده کنی. منبع فعلی: $sourceLabel (${fa(resolverCount)} ریزالور).",
+                        "بدون دانلود، حتی با اینترنت ملی یا قطع. منبع فعلی: $sourceLabel · ${fa(resolverCount)} ریزالور",
                         fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
                     )
                     Spacer(modifier = Modifier.height(7.dp))
-                    offlinePacks.forEach { pack ->
-                        val active = pack.id == selectedPackId
-                        TactileButton(
-                            text = "${pack.title} · ${fa(pack.ips.size)}",
-                            background = if (active) PrimaryBg else palette.softBg,
-                            lip = if (active) PrimaryLip else palette.softBorder,
-                            textColor = if (active) Color.White else palette.softText,
-                            onClick = { selectedPackId = pack.id },
-                            modifier = Modifier.fillMaxWidth(),
-                            height = 42.dp, radius = 12.dp, fontSize = 13f,
-                            shadowDepth = 3.dp, pressDepth = 2.dp
-                        )
-                        Spacer(modifier = Modifier.height(5.dp))
+                    // بسته‌ها دو‌ستونه و جمع‌وجور؛ اسم و تعداد هر بسته واضح زیر هم.
+                    offlinePacks.chunked(2).forEach { rowPacks ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            rowPacks.forEach { pack ->
+                                val active = pack.id == selectedPackId
+                                val packTitle = if (pack.id.startsWith("net-")) {
+                                    "رنج \u2066${pack.title.removePrefix("رنج ")}\u2069"
+                                } else pack.title
+                                TactileButton(
+                                    text = "$packTitle\n${fa(pack.ips.size)} ریزالور",
+                                    background = if (active) Gold else palette.softBg,
+                                    lip = if (active) WarningLip else palette.softBorder,
+                                    textColor = if (active) NavyDeep else palette.softText,
+                                    onClick = { selectedPackId = pack.id },
+                                    modifier = Modifier.weight(1f),
+                                    height = 48.dp, radius = 13.dp, fontSize = 12f,
+                                    shadowDepth = 3.dp, pressDepth = 2.dp
+                                )
+                            }
+                            if (rowPacks.size == 1) Spacer(modifier = Modifier.weight(1f))
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
                     }
                     if (selectedPack != null) {
                         Text(
@@ -4770,7 +4779,7 @@ private fun SettingsScreen(
                                 lip = SuccessLip,
                                 onClick = { onUseSource(selectedPack.ips, selectedPack.title, false) },
                                 modifier = Modifier.weight(1f),
-                                height = 44.dp, radius = 12.dp, fontSize = 13f,
+                                height = 40.dp, radius = 12.dp, fontSize = 12.5f,
                                 shadowDepth = 3.dp, pressDepth = 2.dp
                             )
                             TactileButton(
@@ -4780,7 +4789,7 @@ private fun SettingsScreen(
                                 textColor = palette.softText,
                                 onClick = { onUseSource(selectedPack.ips, selectedPack.title, true) },
                                 modifier = Modifier.weight(1f),
-                                height = 44.dp, radius = 12.dp, fontSize = 13f,
+                                height = 40.dp, radius = 12.dp, fontSize = 12.5f,
                                 shadowDepth = 3.dp, pressDepth = 2.dp
                             )
                         }
@@ -4794,7 +4803,7 @@ private fun SettingsScreen(
                             textColor = palette.softText,
                             onClick = { onUseSource(lastScanIps, "آخرین اسکن", false) },
                             modifier = Modifier.weight(1f),
-                            height = 44.dp, radius = 12.dp, fontSize = 12f,
+                            height = 40.dp, radius = 12.dp, fontSize = 11.5f,
                             shadowDepth = 3.dp, pressDepth = 2.dp,
                             enabled = lastScanIps.isNotEmpty()
                         )
@@ -4805,7 +4814,7 @@ private fun SettingsScreen(
                             textColor = palette.softText,
                             onClick = { onUseSource(favoriteIps, "علاقه‌مندی‌ها", false) },
                             modifier = Modifier.weight(1f),
-                            height = 44.dp, radius = 12.dp, fontSize = 12f,
+                            height = 40.dp, radius = 12.dp, fontSize = 11.5f,
                             shadowDepth = 3.dp, pressDepth = 2.dp,
                             enabled = favoriteIps.isNotEmpty()
                         )
@@ -4819,7 +4828,7 @@ private fun SettingsScreen(
                             textColor = palette.softText,
                             onClick = onExportCurrentList,
                             modifier = Modifier.weight(1f),
-                            height = 44.dp, radius = 12.dp, fontSize = 12f,
+                            height = 40.dp, radius = 12.dp, fontSize = 11.5f,
                             shadowDepth = 3.dp, pressDepth = 2.dp
                         )
                         TactileButton(
@@ -4829,13 +4838,13 @@ private fun SettingsScreen(
                             textColor = palette.softText,
                             onClick = onShareCurrentList,
                             modifier = Modifier.weight(1f),
-                            height = 44.dp, radius = 12.dp, fontSize = 12f,
+                            height = 40.dp, radius = 12.dp, fontSize = 11.5f,
                             shadowDepth = 3.dp, pressDepth = 2.dp
                         )
                     }
                     Spacer(modifier = Modifier.height(5.dp))
                     Text(
-                        "خروجی و اشتراک هم آفلاین کار می‌کند؛ فایل را می‌توانی با بلوتوث یا هر راهی به گوشی دیگری برسانی و آنجا از «وارد کردن از فایل» بیاوری.",
+                        "خروجی و اشتراک آفلاین است؛ فایل را به گوشی دیگر بفرست و آنجا از «وارد کردن از فایل» بیاور.",
                         fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
                     )
                 }
