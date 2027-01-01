@@ -101,6 +101,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -218,6 +220,26 @@ private val DarkPalette = Palette(
 
 private val LocalPalette = staticCompositionLocalOf { LightPalette }
 private val LocalBigUi = staticCompositionLocalOf { false }
+private val LocalHapticEnabled = staticCompositionLocalOf { true }
+
+/**
+ * لرزش خیلی خفیف دکمه‌ها برای حس تاکتیلی؛ صدای دکمه نداریم.
+ * از بازخورد لمسی خود سیستم استفاده می‌شود، پس تنظیمات لرزش گوشی
+ * رعایت می‌شود و مجوز جدا لازم نیست.
+ */
+@Composable
+private fun rememberButtonHaptic(): (Boolean) -> Unit {
+    val enabled = LocalHapticEnabled.current
+    val haptic = LocalHapticFeedback.current
+    return { strong ->
+        if (enabled) {
+            haptic.performHapticFeedback(
+                if (strong) HapticFeedbackType.LongPress
+                else HapticFeedbackType.TextHandleMove
+            )
+        }
+    }
+}
 
 private val VazirFamily = FontFamily(
     Font(R.font.vazirmatn_bold, FontWeight.Bold),
@@ -269,6 +291,7 @@ private object Store {
     private const val KEY_GUIDE_SEEN = "guide_seen"
     private const val KEY_SCAN_MODE = "scan_mode_quick"
     private const val KEY_BIG_UI = "big_ui"
+    private const val KEY_HAPTIC = "button_haptic"
 
     fun loadGuideSeen(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -295,6 +318,15 @@ private object Store {
     fun saveBigUi(context: Context, big: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_BIG_UI, big).apply()
+    }
+
+    fun loadHaptic(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_HAPTIC, true)
+
+    fun saveHaptic(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_HAPTIC, enabled).apply()
     }
 
     /** پشتیبان تاریخچه و علاقه‌مندی‌ها در یک فایل متنی ساده. */
@@ -472,6 +504,7 @@ class MainActivity : ComponentActivity() {
             // حالت تم: ۰ خودکار، ۱ روشن، ۲ تیره
             var themeMode by remember { mutableIntStateOf(Store.loadThemeMode(this)) }
             var bigUi by remember { mutableStateOf(Store.loadBigUi(this)) }
+            var hapticEnabled by remember { mutableStateOf(Store.loadHaptic(this)) }
             val dark = when (themeMode) {
                 1 -> false
                 2 -> true
@@ -503,6 +536,7 @@ class MainActivity : ComponentActivity() {
                     LocalLayoutDirection provides LayoutDirection.Rtl,
                     LocalPalette provides palette,
                     LocalBigUi provides bigUi,
+                    LocalHapticEnabled provides hapticEnabled,
                     LocalDensity provides if (bigUi) {
                         Density(baseDensity.density, baseDensity.fontScale * 1.2f)
                     } else {
@@ -519,6 +553,11 @@ class MainActivity : ComponentActivity() {
                         onBigUiChange = { big ->
                             bigUi = big
                             Store.saveBigUi(this, big)
+                        },
+                        hapticEnabled = hapticEnabled,
+                        onHapticChange = { enabled ->
+                            hapticEnabled = enabled
+                            Store.saveHaptic(this, enabled)
                         }
                     )
                 }
@@ -594,8 +633,10 @@ private fun TactileButton(
     shadowDepth: Dp = 5.dp,
     pressDepth: Dp = 4.dp,
     enabled: Boolean = true,
-    loading: Boolean = false
+    loading: Boolean = false,
+    strongHaptic: Boolean = false
 ) {
+    val buttonHaptic = rememberButtonHaptic()
     val bigUi = LocalBigUi.current
     val effectiveHeight = if (bigUi) height + 10.dp else height
     val interactionSource = remember { MutableInteractionSource() }
@@ -626,7 +667,10 @@ private fun TactileButton(
                     interactionSource = interactionSource,
                     indication = null,
                     enabled = enabled
-                ) { onClick() },
+                ) {
+                    buttonHaptic(strongHaptic)
+                    onClick()
+                },
             contentAlignment = Alignment.Center
         ) {
             Row(
@@ -672,6 +716,7 @@ private fun IconTriggerButton(
     enabled: Boolean = true,
     icon: @Composable (Color) -> Unit
 ) {
+    val buttonHaptic = rememberButtonHaptic()
     val bigUi = LocalBigUi.current
     val context = LocalContext.current
     val side = if (bigUi) 62.dp else 52.dp
@@ -711,7 +756,10 @@ private fun IconTriggerButton(
                     onLongClick = {
                         Toast.makeText(context, description, Toast.LENGTH_SHORT).show()
                     }
-                ) { onClick() },
+                ) {
+                    buttonHaptic(false)
+                    onClick()
+                },
             contentAlignment = Alignment.Center
         ) {
             icon(iconColor)
@@ -934,9 +982,15 @@ private fun ResolverRow(
     onQualityClick: ((ResolverResult) -> Unit)? = null
 ) {
     val palette = LocalPalette.current
+    val buttonHaptic = rememberButtonHaptic()
     PanelCard(
         modifier = Modifier.fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+            .then(
+                if (onClick != null) Modifier.clickable {
+                    buttonHaptic(false)
+                    onClick()
+                } else Modifier
+            )
     ) {
         Column {
         Row(
@@ -949,7 +1003,10 @@ private fun ResolverRow(
                     modifier = Modifier
                         .size(34.dp)
                         .clip(RoundedCornerShape(999.dp))
-                        .clickable { onToggleFavorite(result) },
+                        .clickable {
+                            buttonHaptic(false)
+                            onToggleFavorite(result)
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -995,7 +1052,10 @@ private fun ResolverRow(
                     .background(chipBg)
                     .then(
                         if (onQualityClick != null && !result.pending) {
-                            Modifier.clickable { onQualityClick(result) }
+                            Modifier.clickable {
+                                buttonHaptic(false)
+                                onQualityClick(result)
+                            }
                         } else {
                             Modifier
                         }
@@ -1107,8 +1167,11 @@ private fun DnsHunterApp(
     themeMode: Int,
     onThemeModeChange: (Int) -> Unit,
     bigUi: Boolean,
-    onBigUiChange: (Boolean) -> Unit
+    onBigUiChange: (Boolean) -> Unit,
+    hapticEnabled: Boolean,
+    onHapticChange: (Boolean) -> Unit
 ) {
+    val buttonHaptic = rememberButtonHaptic()
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
@@ -1426,6 +1489,7 @@ private fun DnsHunterApp(
                     history = (listOf(record) + history).take(30)
                     Store.saveHistory(context.applicationContext, history)
                     notifyScanFinished(context.applicationContext, outcome.results)
+                    buttonHaptic(true)
                     canResume = false
                     synchronized(checkedLock) { checkedIps.clear() }
                     tab = 1
@@ -1699,6 +1763,8 @@ private fun DnsHunterApp(
                     onOpenGuide = { showGuide = true },
                     bigUi = bigUi,
                     onBigUiChange = onBigUiChange,
+                    hapticEnabled = hapticEnabled,
+                    onHapticChange = onHapticChange,
                     onBackupExport = {
                         pendingBackup = Store.exportBackup(context)
                         backupExportLauncher.launch("dnshunter-backup.json")
@@ -2221,7 +2287,8 @@ private fun ScanScreen(
                         background = SuccessBg,
                         lip = SuccessLip,
                         onClick = onToggleScan,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        strongHaptic = true
                     )
                 }
 
@@ -2613,7 +2680,8 @@ private fun ResultsScreen(
                     )
                 },
                 modifier = Modifier.weight(1f),
-                enabled = filtered.isNotEmpty()
+                enabled = filtered.isNotEmpty(),
+                strongHaptic = true
             )
             IconTriggerButton(
                 description = "فیلترها" +
@@ -2933,6 +3001,7 @@ private fun HistoryScreen(
     onClearAll: () -> Unit
 ) {
     val palette = LocalPalette.current
+    val historyHaptic = rememberButtonHaptic()
     var confirmClear by remember { mutableStateOf(false) }
     val historyListState = rememberLazyListState()
     // اسکن تازه که به اول تاریخچه آمد، لیست هم از اول نشان داده شود.
@@ -3038,7 +3107,10 @@ private fun HistoryScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onOpen(record) },
+                                    .clickable {
+                                        historyHaptic(false)
+                                        onOpen(record)
+                                    },
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -3153,6 +3225,8 @@ private fun SettingsScreen(
     onOpenGuide: () -> Unit,
     bigUi: Boolean,
     onBigUiChange: (Boolean) -> Unit,
+    hapticEnabled: Boolean,
+    onHapticChange: (Boolean) -> Unit,
     onBackupExport: () -> Unit,
     onBackupImport: () -> Unit
 ) {
@@ -3214,6 +3288,31 @@ private fun SettingsScreen(
                         shadowDepth = 3.dp, pressDepth = 2.dp
                     )
                 }
+                Spacer(modifier = Modifier.height(6.dp))
+                val rawHaptic = LocalHapticFeedback.current
+                TactileButton(
+                    text = if (hapticEnabled) "لرزش دکمه‌ها: روشن" else "لرزش دکمه‌ها: خاموش",
+                    background = if (hapticEnabled) PrimaryBg else palette.softBg,
+                    lip = if (hapticEnabled) PrimaryLip else palette.softBorder,
+                    textColor = if (hapticEnabled) Color.White else palette.softText,
+                    onClick = {
+                        // روشن که شد یک لرزش نمونه بدهد تا حسش معلوم شود.
+                        if (!hapticEnabled) {
+                            rawHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        onHapticChange(!hapticEnabled)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    height = 44.dp, radius = 12.dp, fontSize = 13f,
+                    shadowDepth = 3.dp, pressDepth = 2.dp
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    "لرزش خیلی خفیف موقع زدن دکمه‌هاست؛ صدا ندارد.",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.muted
+                )
             }
         }
 
