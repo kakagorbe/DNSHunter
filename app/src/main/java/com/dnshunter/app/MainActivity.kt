@@ -59,6 +59,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.lazy.LazyColumn
@@ -117,6 +118,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
@@ -726,6 +728,18 @@ private fun fa(value: String): String {
     return value.map { ch ->
         if (ch.isDigit()) persian[ch - '0'] else ch
     }.joinToString("")
+}
+
+/** عدد فارسی/عربی/انگلیسی را به عدد تبدیل می‌کند؛ خالی یا نامعتبر یعنی null. */
+private fun parseFaInt(text: String): Int? {
+    val normalized = text.map { ch ->
+        when (ch) {
+            in '۰'..'۹' -> '0' + (ch - '۰')
+            in '٠'..'٩' -> '0' + (ch - '٠')
+            else -> ch
+        }
+    }.joinToString("").filter { it.isDigit() }
+    return normalized.toIntOrNull()
 }
 
 private fun faDate(timestamp: Long): String {
@@ -2977,6 +2991,7 @@ private fun ResultsScreen(
 ) {
     val palette = LocalPalette.current
     var pingLimit by remember { mutableIntStateOf(0) }
+    var customPingText by remember { mutableStateOf("") }
     var qualityFilter by remember { mutableStateOf("همه") }
     var sortByPing by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf("") }
@@ -3084,11 +3099,7 @@ private fun ResultsScreen(
                 background = SuccessBg,
                 lip = SuccessLip,
                 onClick = {
-                    val best = filtered.sortedWith(
-                        compareByDescending<ResolverResult> { it.domainOk }
-                            .thenByDescending { it.score }
-                            .thenBy { it.pingMs }
-                    ).take(10)
+                    val best = filtered.take(10)
                     onCopyIps(
                         best.map { it.ip },
                         "${fa(best.size)} بهترین ریزالور کپی شد؛ در برنامه تونل بگذارشان"
@@ -3166,12 +3177,73 @@ private fun ResultsScreen(
                                 background = if (active) PrimaryBg else palette.softBg,
                                 lip = if (active) PrimaryLip else palette.softBorder,
                                 textColor = if (active) Color.White else palette.softText,
-                                onClick = { pingLimit = limit },
+                                onClick = { pingLimit = limit; customPingText = "" },
                                 modifier = Modifier.width(104.dp),
                                 height = 44.dp, radius = 999.dp, fontSize = 13f,
                                 shadowDepth = 3.dp, pressDepth = 2.dp
                             )
                         }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = customPingText,
+                        onValueChange = { input ->
+                            customPingText = input.filter { ch ->
+                                ch.isDigit() || ch in '۰'..'۹' || ch in '٠'..'٩'
+                            }.take(5)
+                        },
+                        placeholder = { Text("حداکثر پینگ دلخواه (مثلاً ۱۵۰)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = palette.ink,
+                            unfocusedTextColor = palette.ink,
+                            focusedBorderColor = PrimaryBg,
+                            unfocusedBorderColor = palette.softBorder,
+                            focusedContainerColor = palette.card,
+                            unfocusedContainerColor = palette.card,
+                            cursorColor = PrimaryBg
+                        )
+                    )
+                    TactileButton(
+                        text = "اعمال",
+                        background = PrimaryBg,
+                        lip = PrimaryLip,
+                        onClick = {
+                            val value = parseFaInt(customPingText)
+                            if (value != null && value in 1..10000) pingLimit = value
+                        },
+                        modifier = Modifier.width(76.dp),
+                        height = 44.dp, radius = 12.dp, fontSize = 13f,
+                        shadowDepth = 3.dp, pressDepth = 2.dp,
+                        enabled = (parseFaInt(customPingText) ?: 0) in 1..10000
+                    )
+                    if (pingLimit != 0 && pingLimit !in listOf(100, 300, 500)) {
+                        TactileButton(
+                            text = "پاک",
+                            background = palette.softBg,
+                            lip = palette.softBorder,
+                            textColor = palette.dangerText,
+                            onClick = { pingLimit = 0; customPingText = "" },
+                            modifier = Modifier.width(64.dp),
+                            height = 44.dp, radius = 12.dp, fontSize = 13f,
+                            shadowDepth = 3.dp, pressDepth = 2.dp
+                        )
+                    }
+                }
+                if (pingLimit != 0 && pingLimit !in listOf(100, 300, 500)) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        "فیلتر فعال: فقط پینگ زیر ${fa(pingLimit)} میلی‌ثانیه",
+                        fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                    )
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(
@@ -3191,13 +3263,28 @@ private fun ResultsScreen(
                             shadowDepth = 3.dp, pressDepth = 2.dp
                         )
                     }
+                    Text(
+                        "مرتب‌سازی:",
+                        fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.muted,
+                        modifier = Modifier.padding(top = 12.dp)
+                    )
                     TactileButton(
-                        text = if (sortByPing) "مرتب: پینگ" else "مرتب: امتیاز",
-                        background = palette.softBg,
-                        lip = palette.softBorder,
-                        textColor = palette.softText,
-                        onClick = { sortByPing = !sortByPing },
-                        modifier = Modifier.width(116.dp),
+                        text = "امتیاز",
+                        background = if (!sortByPing) PrimaryBg else palette.softBg,
+                        lip = if (!sortByPing) PrimaryLip else palette.softBorder,
+                        textColor = if (!sortByPing) Color.White else palette.softText,
+                        onClick = { sortByPing = false },
+                        modifier = Modifier.width(76.dp),
+                        height = 44.dp, radius = 999.dp, fontSize = 13f,
+                        shadowDepth = 3.dp, pressDepth = 2.dp
+                    )
+                    TactileButton(
+                        text = "پینگ",
+                        background = if (sortByPing) PrimaryBg else palette.softBg,
+                        lip = if (sortByPing) PrimaryLip else palette.softBorder,
+                        textColor = if (sortByPing) Color.White else palette.softText,
+                        onClick = { sortByPing = true },
+                        modifier = Modifier.width(76.dp),
                         height = 44.dp, radius = 999.dp, fontSize = 13f,
                         shadowDepth = 3.dp, pressDepth = 2.dp
                     )
@@ -3259,6 +3346,7 @@ private fun ResultsScreen(
                         textColor = palette.dangerText,
                         onClick = {
                             pingLimit = 0
+                            customPingText = ""
                             qualityFilter = "همه"
                             sortByPing = false
                             search = ""
@@ -3287,11 +3375,7 @@ private fun ResultsScreen(
                     background = PrimaryBg,
                     lip = PrimaryLip,
                     onClick = {
-                        val best = filtered.sortedWith(
-                            compareByDescending<ResolverResult> { it.domainOk }
-                                .thenByDescending { it.score }
-                                .thenBy { it.pingMs }
-                        ).firstOrNull()
+                        val best = filtered.firstOrNull()
                         if (best != null) {
                             onCopyIps(
                                 listOf(best.ip),
