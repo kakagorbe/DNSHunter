@@ -53,8 +53,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -73,6 +76,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -1811,6 +1815,37 @@ private fun GuideDialog(onClose: () -> Unit) {
     }
 }
 
+// لیست زنده حین اسکن: تا وقتی کاربر خودش اسکرول نکرده، همیشه بالای لیست
+// (بهترین‌های تازه) می‌ماند؛ اگر کاربر پایین رفت، با او نمی‌جنگد و وقتی
+// خودش به بالا برگشت یا دکمه «برگرد بالا» را زد، دوباره دنبال‌کردن فعال می‌شود.
+private class FollowTopState(val listState: LazyListState) {
+    var follow by mutableStateOf(true)
+}
+
+@Composable
+private fun rememberFollowTop(active: Boolean, topKey: Any?, count: Int): FollowTopState {
+    val holder = remember { FollowTopState(LazyListState()) }
+    val dragged by holder.listState.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(dragged) {
+        if (dragged) holder.follow = false
+    }
+    LaunchedEffect(holder.listState) {
+        snapshotFlow {
+            holder.listState.firstVisibleItemIndex == 0 &&
+                holder.listState.firstVisibleItemScrollOffset == 0
+        }.collect { atTop -> if (atTop) holder.follow = true }
+    }
+    LaunchedEffect(active) {
+        if (active) holder.follow = true
+    }
+    LaunchedEffect(topKey, count, active) {
+        if (active && holder.follow && count > 0) {
+            holder.listState.scrollToItem(0)
+        }
+    }
+    return holder
+}
+
 @Composable
 private fun ScanScreen(
     networkLabel: String,
@@ -1837,6 +1872,12 @@ private fun ScanScreen(
     onQualityClick: (ResolverResult) -> Unit
 ) {
     val palette = LocalPalette.current
+    val liveList = rememberFollowTop(
+        active = scanning,
+        topKey = liveResults.firstOrNull()?.ip,
+        count = liveResults.size
+    )
+    val scope = rememberCoroutineScope()
     Column(modifier = Modifier.fillMaxSize()) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PanelCard(
@@ -2023,12 +2064,32 @@ private fun ScanScreen(
                     fontWeight = FontWeight.Black,
                     color = palette.ink
                 )
-                Text(
-                    "${fa(liveResults.size)} تا",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = palette.successText
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        "${fa(liveResults.size)} تا",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = palette.successText
+                    )
+                    if (!liveList.follow && liveResults.isNotEmpty()) {
+                        TactileButton(
+                            text = "برگرد بالا ↑",
+                            background = palette.softBg,
+                            lip = palette.softBorder,
+                            textColor = palette.softText,
+                            onClick = {
+                                liveList.follow = true
+                                scope.launch { liveList.listState.scrollToItem(0) }
+                            },
+                            modifier = Modifier.width(104.dp),
+                            height = 44.dp, radius = 12.dp, fontSize = 13f,
+                            shadowDepth = 3.dp, pressDepth = 2.dp
+                        )
+                    }
+                }
             }
             Spacer(modifier = Modifier.height(7.dp))
             if (liveResults.isEmpty()) {
@@ -2043,6 +2104,7 @@ private fun ScanScreen(
                 Spacer(modifier = Modifier.weight(1f))
             } else {
                 LazyColumn(
+                    state = liveList.listState,
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
@@ -2189,6 +2251,16 @@ private fun ResultsScreen(
                 compareByDescending<ResolverResult> { it.score }.thenBy { it.pingMs }
             }
         )
+    val resultsList = rememberFollowTop(
+        active = scanning,
+        topKey = filtered.firstOrNull()?.ip,
+        count = filtered.size
+    )
+    val scope = rememberCoroutineScope()
+    // عوض‌کردن فیلتر یا جست‌وجو یعنی شروع از اول لیست.
+    LaunchedEffect(pingLimit, qualityFilter, sortByPing, search, favoritesOnly, domainOnly) {
+        if (filtered.isNotEmpty()) resultsList.listState.scrollToItem(0)
+    }
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -2328,10 +2400,32 @@ private fun ResultsScreen(
                 )
             }
             Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                "${fa(filtered.size)} ریزالور با این فیلتر · روی هر ریزالور بزن تا آی‌پی‌اش کپی شود.",
-                fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "${fa(filtered.size)} ریزالور با این فیلتر · روی هر ریزالور بزن تا آی‌پی‌اش کپی شود.",
+                    fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted,
+                    modifier = Modifier.weight(1f)
+                )
+                if (scanning && !resultsList.follow && filtered.isNotEmpty()) {
+                    TactileButton(
+                        text = "برگرد بالا ↑",
+                        background = palette.softBg,
+                        lip = palette.softBorder,
+                        textColor = palette.softText,
+                        onClick = {
+                            resultsList.follow = true
+                            scope.launch { resultsList.listState.scrollToItem(0) }
+                        },
+                        modifier = Modifier.width(104.dp),
+                        height = 44.dp, radius = 12.dp, fontSize = 13f,
+                        shadowDepth = 3.dp, pressDepth = 2.dp
+                    )
+                }
+            }
             Spacer(modifier = Modifier.height(7.dp))
         }
 
@@ -2364,6 +2458,7 @@ private fun ResultsScreen(
                 Spacer(modifier = Modifier.weight(1f))
             } else {
                 LazyColumn(
+                    state = resultsList.listState,
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
@@ -2492,6 +2587,11 @@ private fun HistoryScreen(
 ) {
     val palette = LocalPalette.current
     var confirmClear by remember { mutableStateOf(false) }
+    val historyListState = rememberLazyListState()
+    // اسکن تازه که به اول تاریخچه آمد، لیست هم از اول نشان داده شود.
+    LaunchedEffect(history.firstOrNull()?.id) {
+        if (history.isNotEmpty()) historyListState.scrollToItem(0)
+    }
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -2570,6 +2670,7 @@ private fun HistoryScreen(
             Spacer(modifier = Modifier.height(7.dp))
 
             LazyColumn(
+                state = historyListState,
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
