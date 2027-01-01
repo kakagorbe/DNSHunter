@@ -16,3 +16,5 @@ key.properties
 .DS_Store
 *.muse-github-snapshot-sync.json
 *.muse-github-snapshot-sync.json.tmp-*
+*.p12
+keystore.properties

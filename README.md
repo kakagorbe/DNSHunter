@@ -10,7 +10,7 @@
 نه VPN است، نه کانفیگ می‌سازد، نه اکانت می‌خواهد. اسکن می‌کنی، بهترین‌ها را
 کپی می‌کنی و در SlipNet یا NetMod یا WhiteDNS می‌گذاری.
 
-![Version](https://img.shields.io/badge/version-1.3-FFD166?style=for-the-badge)
+![Version](https://img.shields.io/badge/version-2.0-FFD166?style=for-the-badge)
 ![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.0-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-UI-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white)
@@ -58,6 +58,7 @@
 |---|---|
 | 🌙 **دارک‌مود**<br/>خودکار با گوشی یا روشن/تیره دستی، ذخیره دائمی | 👋 **راهنمای اولین اجرا**<br/>سه صفحه کوتاه و ساده، قابل رد کردن |
 | 🔡 **فونت و دکمه بزرگ**<br/>برای کسایی که سخت می‌بینند | 💬 **خطاهای ساده**<br/>پیام فارسی روشن که می‌گوید دقیقاً چه کار کن |
+| 📴 **بسته‌های آفلاین و اپراتور**<br/>همه رنج‌ها داخل برنامه برای نت ملی؛ تشخیص همه اپراتورهای ایران و برچسب زنده شبکه | 🔊 **صدا و لرزش دکمه‌ها**<br/>کلید مکانیکی نرم با ریتم جدا برای هر دکمه و لرزش خفیف، قابل خاموش کردن |
 | 🔒 **بدون مجوز اضافه**<br/>بدون VPN و مکان، بدون اکانت و ارسال داده | 🎨 **ظاهر شیک**<br/>سرمه‌ای و طلایی، لاله‌زار و وزیرمتن، دکمه‌های سه‌بعدی لمسی |
 
 ## 🧭 چطور کار می‌کند؟
@@ -120,8 +121,11 @@
 
 <br/>
 
-بیلد با GitHub Actions انجام می‌شود و خروجی آن `DNSHunter-Debug-APK` است.
-برای بیلد دستی:
+بیلد آزمایشی با GitHub Actions و خروجی `DNSHunter-Debug-APK` است.
+نسخه انتشار کوچک‌سازی و بهینه‌سازی می‌شود و امضایش فقط از متغیرهای محیطی
+`DNSHUNTER_KEYSTORE_PATH`، `DNSHUNTER_KEYSTORE_PASSWORD`،
+`DNSHUNTER_KEY_ALIAS` و `DNSHUNTER_KEY_PASSWORD` خوانده می‌شود؛ هیچ رازی
+در ریپو نیست و بیلد انتشار بدون امضا عمداً خطا می‌دهد. برای بیلد دستی:
 
 ```bash
 gradle assembleDebug
@@ -156,6 +160,6 @@ gradle assembleDebug
 
 <div align="center">
 
-**DNS Hunter** · نسخه ۱٫۳ · ساخته‌شده توسط **Aminnoo Mehraban** با ❤️ برای اینترنت آزاد
+**DNS Hunter** · نسخه ۲٫۰ · ساخته‌شده توسط **Aminnoo Mehraban** با ❤️ برای اینترنت آزاد
 
 </div>

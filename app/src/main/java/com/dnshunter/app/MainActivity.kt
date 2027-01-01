@@ -89,6 +89,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -110,6 +111,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalDensity
@@ -161,6 +164,29 @@ private const val CreatorName = "Aminnoo Mehraban"
  * زنده ماندن خود برنامه در پس‌زمینه با ScanService است.
  */
 private val scanScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+/** حالت اسکن بیرون از صفحه می‌ماند تا چرخش/تغییر تم وسط اسکن آن را گم نکند. */
+private object ScanRuntime {
+    val scanning = mutableStateOf(false)
+    val stage = mutableIntStateOf(1)
+    val checked = mutableIntStateOf(0)
+    val total = mutableIntStateOf(0)
+    val healthy = mutableIntStateOf(0)
+    val hijacked = mutableIntStateOf(0)
+    val results = mutableStateOf<List<ResolverResult>>(emptyList())
+    val live = mutableStateOf<List<ResolverResult>>(emptyList())
+    val canResume = mutableStateOf(false)
+    val finishing = mutableStateOf(false)
+    val retesting = mutableStateOf(false)
+    var job: Job? = null
+    var retestJob: Job? = null
+    var generation = 0
+    val checkedIps = mutableSetOf<String>()
+    val checkedLock = Any()
+    val liveBuffer = LinkedHashMap<String, ResolverResult>()
+    val liveLock = Any()
+    var resumeOnlyIps: List<String>? = null
+    var splashShown = false
+}
 private val SuccessBg = Color(0xFF22C55E)
 private val SuccessLip = Color(0xFF15803D)
 private val PrimaryBg = Color(0xFF4F46E5)
@@ -407,6 +433,24 @@ private object Store {
     private const val KEY_BIG_UI = "big_ui"
     private const val KEY_HAPTIC = "button_haptic"
     private const val KEY_SOUND = "button_sound"
+    private const val MAX_FAVORITES = 1000
+    private const val MAX_RESULTS_PER_RECORD = 5000
+
+    private fun atomicWrite(file: java.io.File, text: String) {
+        val temp = java.io.File(file.parentFile, file.name + ".tmp")
+        temp.writeText(text)
+        if (!temp.renameTo(file)) {
+            file.writeText(text)
+            temp.delete()
+        }
+    }
+    private fun historyFile(context: Context) = java.io.File(context.filesDir, "history.json")
+    private fun favoritesFile(context: Context) = java.io.File(context.filesDir, "favorites.json")
+    private fun customFile(context: Context) = java.io.File(context.filesDir, "custom_resolvers.txt")
+    fun pausedScanFile(context: Context) = java.io.File(context.filesDir, "paused_scan.json")
+    fun savePausedScan(context: Context, text: String) { try { atomicWrite(pausedScanFile(context), text) } catch (_: Exception) {} }
+    fun loadPausedScan(context: Context): String? = try { pausedScanFile(context).takeIf { it.exists() && it.length() in 1..20_000_000 }?.readText() } catch (_: Exception) { null }
+    fun clearPausedScan(context: Context) { try { pausedScanFile(context).delete() } catch (_: Exception) {} }
 
     fun loadGuideSeen(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -419,7 +463,7 @@ private object Store {
 
     fun loadQuickMode(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getBoolean(KEY_SCAN_MODE, false)
+            .getBoolean(KEY_SCAN_MODE, true)
 
     fun saveQuickMode(context: Context, quick: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -453,56 +497,65 @@ private object Store {
             .edit().putBoolean(KEY_SOUND, enabled).apply()
     }
 
-    /** پشتیبان تاریخچه و علاقه‌مندی‌ها در یک فایل متنی ساده. */
+    /** پشتیبان کامل و خوانا؛ شامل تاریخچه، علاقه‌مندی، دامنه و منبع. */
     fun exportBackup(context: Context): String {
         val root = JSONObject()
-        val historyArray = JSONArray(
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .getString(KEY_HISTORY, "[]") ?: "[]"
-        )
-        val favoritesArray = JSONArray(
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .getString(KEY_FAVORITES, "[]") ?: "[]"
-        )
         root.put("app", "DNSHunter")
-        root.put("history", historyArray)
-        root.put("favorites", favoritesArray)
+        root.put("version", 2)
+        root.put("history", JSONArray(historyToJson(loadHistory(context))))
+        root.put("favorites", JSONArray(favoritesToJson(loadFavorites(context))))
+        root.put("domain", loadDomain(context))
+        root.put("customResolvers", JSONArray(loadCustomResolvers(context)))
+        root.put("sourceLabel", loadSourceLabel(context))
         return root.toString()
     }
 
     fun importBackup(context: Context, text: String): Boolean {
         return try {
+            if (text.length > 20_000_000) return false
             val root = JSONObject(text)
-            val historyArray = root.optJSONArray("history") ?: JSONArray()
-            val favoritesArray = root.optJSONArray("favorites") ?: JSONArray()
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .putString(KEY_HISTORY, historyArray.toString())
-                .putString(KEY_FAVORITES, favoritesArray.toString())
-                .apply()
+            if (root.optString("app") != "DNSHunter") return false
+            if (!root.has("history") && !root.has("favorites")) return false
+            val history = parseHistory(root.optJSONArray("history") ?: JSONArray())
+            val favorites = parseFavorites(root.optJSONArray("favorites") ?: JSONArray())
+            // فقط بعد از اعتبارسنجی کامل جایگزین می‌شود؛ فایل خراب داده فعلی را پاک نمی‌کند.
+            saveHistory(context, history)
+            saveFavorites(context, favorites)
+            if (root.has("domain")) saveDomain(context, DnsScanner.cleanDomain(root.optString("domain")).take(253))
+            if (root.has("customResolvers")) {
+                val arr = root.optJSONArray("customResolvers") ?: JSONArray()
+                val ips = (0 until minOf(arr.length(), DnsScanner.MAX_IMPORTED)).mapNotNull { i ->
+                    arr.optString(i).takeIf { DnsScanner.isValidIpv4(it) }
+                }.distinct()
+                saveCustomResolvers(context, ips)
+            }
+            if (root.has("sourceLabel")) saveSourceLabel(context, root.optString("sourceLabel").take(80).ifBlank { "همه رنج‌ها" })
             true
-        } catch (e: Exception) {
-            false
-        }
+        } catch (_: Exception) { false }
     }
     private const val MAX_RECORDS = 30
 
     fun loadThemeMode(context: Context): Int =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_THEME, 0)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_THEME, 0).coerceIn(0, 2)
 
     fun saveThemeMode(context: Context, mode: Int) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putInt(KEY_THEME, mode).apply()
+            .edit().putInt(KEY_THEME, mode.coerceIn(0, 2)).apply()
     }
 
     fun loadCustomResolvers(context: Context): List<String> {
-        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(KEY_CUSTOM, null) ?: return emptyList()
-        return raw.lines().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val raw = try {
+            val file = customFile(context)
+            if (file.exists()) file.readText().take(2_000_000)
+            else context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_CUSTOM, null).orEmpty()
+        } catch (_: Exception) { "" }
+        return DnsScanner.parseIps(raw).take(DnsScanner.MAX_IMPORTED)
     }
 
     fun saveCustomResolvers(context: Context, ips: List<String>) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putString(KEY_CUSTOM, ips.joinToString("\n")).apply()
+        val clean = ips.filter { DnsScanner.isValidIpv4(it) }.distinct().take(DnsScanner.MAX_IMPORTED)
+        try { atomicWrite(customFile(context), clean.joinToString("\n")) } catch (_: Exception) {}
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_CUSTOM).apply()
     }
 
     /** اسم منبع فعلی اسکن؛ مثل «همه رنج‌ها» یا «بسته سبک». */
@@ -516,8 +569,10 @@ private object Store {
     }
 
     fun loadDomain(context: Context): String =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(KEY_DOMAIN, "") ?: ""
+        DnsScanner.cleanDomain(
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString(KEY_DOMAIN, "") ?: ""
+        ).take(253)
 
     fun saveDomain(context: Context, domain: String) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -546,88 +601,115 @@ private object Store {
         .put("domainTotal", r.domainProbesTotal)
         .put("domainPing", r.domainPingMs)
 
-    private fun resultFromJson(r: JSONObject): ResolverResult = ResolverResult(
-        ip = r.getString("ip"),
-        pingMs = r.getLong("ping"),
-        score = r.getInt("score"),
-        nxdomainOk = r.optBoolean("nx"),
-        ednsOk = r.optBoolean("edns"),
-        longNameOk = r.optBoolean("long"),
-        txtOk = r.optBoolean("txt"),
-        domainOk = r.optBoolean("domain"),
-        domainProbesPassed = r.optInt("domainPassed"),
-        domainProbesTotal = r.optInt("domainTotal"),
-        domainPingMs = r.optLong("domainPing", -1)
-    )
+    private fun resultFromJson(r: JSONObject): ResolverResult? {
+        val ip = r.optString("ip")
+        if (!DnsScanner.isValidIpv4(ip)) return null
+        return ResolverResult(
+            ip = ip,
+            pingMs = r.optLong("ping", 0).coerceIn(0, 60000),
+            score = r.optInt("score").coerceIn(0, 100),
+            nxdomainOk = r.optBoolean("nx"),
+            ednsOk = r.optBoolean("edns"),
+            longNameOk = r.optBoolean("long"),
+            txtOk = r.optBoolean("txt"),
+            domainOk = r.optBoolean("domain"),
+            domainProbesPassed = r.optInt("domainPassed").coerceIn(0, 100),
+            domainProbesTotal = r.optInt("domainTotal").coerceIn(0, 100),
+            domainPingMs = r.optLong("domainPing", -1).coerceIn(-1, 60000)
+        )
+    }
+
+    private fun parseFavorites(array: JSONArray): List<ResolverResult> =
+        (0 until minOf(array.length(), MAX_FAVORITES)).mapNotNull { i ->
+            array.optJSONObject(i)?.let { resultFromJson(it) }
+        }.distinctBy { it.ip }
+
+    private fun favoritesToJson(favorites: List<ResolverResult>): String {
+        val array = JSONArray()
+        favorites.distinctBy { it.ip }.take(MAX_FAVORITES).forEach { array.put(resultToJson(it)) }
+        return array.toString()
+    }
 
     fun loadFavorites(context: Context): List<ResolverResult> {
         return try {
-            val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .getString(KEY_FAVORITES, null) ?: return emptyList()
-            val array = JSONArray(raw)
-            (0 until array.length()).map { resultFromJson(array.getJSONObject(it)) }
-        } catch (e: Exception) {
-            emptyList()
-        }
+            val file = favoritesFile(context)
+            val raw = if (file.exists()) file.readText().take(5_000_000)
+            else context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_FAVORITES, null) ?: return emptyList()
+            parseFavorites(JSONArray(raw))
+        } catch (_: Exception) { emptyList() }
     }
 
     fun saveFavorites(context: Context, favorites: List<ResolverResult>) {
-        try {
-            val array = JSONArray()
-            favorites.forEach { array.put(resultToJson(it)) }
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit().putString(KEY_FAVORITES, array.toString()).apply()
-        } catch (e: Exception) {
-            // ذخیره علاقه‌مندی نباید برنامه را خراب کند.
-        }
+        try { atomicWrite(favoritesFile(context), favoritesToJson(favorites)) } catch (_: Exception) {}
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_FAVORITES).apply()
     }
+
+    private fun parseHistory(array: JSONArray): List<ScanRecord> =
+        (0 until minOf(array.length(), MAX_RECORDS)).mapNotNull { i ->
+            val obj = array.optJSONObject(i) ?: return@mapNotNull null
+            val resultsArray = obj.optJSONArray("results") ?: JSONArray()
+            val results = (0 until minOf(resultsArray.length(), MAX_RESULTS_PER_RECORD)).mapNotNull { j ->
+                resultsArray.optJSONObject(j)?.let { resultFromJson(it) }
+            }.distinctBy { it.ip }
+            ScanRecord(
+                id = obj.optLong("id", obj.optLong("time")).takeIf { it > 0 } ?: (System.currentTimeMillis() - i),
+                network = obj.optString("network", "شبکه فعلی").take(80),
+                timestamp = obj.optLong("time").coerceIn(0, System.currentTimeMillis() + 86400000L),
+                hijackedCount = obj.optInt("hijacked").coerceAtLeast(0),
+                results = results,
+                partial = obj.optBoolean("partial")
+            )
+        }.distinctBy { it.id }
+
+    private fun historyToJson(records: List<ScanRecord>): String {
+        val array = JSONArray()
+        records.take(MAX_RECORDS).forEach { record ->
+            val resultsArray = JSONArray()
+            record.results.distinctBy { it.ip }.take(MAX_RESULTS_PER_RECORD).forEach { resultsArray.put(resultToJson(it)) }
+            array.put(JSONObject()
+                .put("id", record.id).put("network", record.network.take(80))
+                .put("time", record.timestamp).put("hijacked", record.hijackedCount)
+                .put("partial", record.partial).put("results", resultsArray))
+        }
+        return array.toString()
+    }
+
+    data class PausedScan(val checked: Set<String>, val live: List<ResolverResult>, val onlyIps: List<String>?, val network: String)
+    fun encodePaused(checked: Set<String>, live: List<ResolverResult>, onlyIps: List<String>?, network: String): String {
+        val root = JSONObject()
+        root.put("checked", JSONArray(checked.take(DnsScanner.MAX_IMPORTED)))
+        val liveArray = JSONArray(); live.take(MAX_RESULTS_PER_RECORD).forEach { liveArray.put(resultToJson(it).put("pending", it.pending)) }
+        root.put("live", liveArray)
+        root.put("onlyIps", JSONArray(onlyIps.orEmpty().take(DnsScanner.MAX_IMPORTED)))
+        root.put("hasOnly", onlyIps != null)
+        root.put("network", network.take(80))
+        return root.toString()
+    }
+    fun decodePaused(text: String): PausedScan? = try {
+        val root = JSONObject(text)
+        val checkedArray = root.optJSONArray("checked") ?: JSONArray()
+        val checked = (0 until minOf(checkedArray.length(), DnsScanner.MAX_IMPORTED)).mapNotNull { checkedArray.optString(it).takeIf { ip -> DnsScanner.isValidIpv4(ip) } }.toSet()
+        val liveArray = root.optJSONArray("live") ?: JSONArray()
+        val live = (0 until minOf(liveArray.length(), MAX_RESULTS_PER_RECORD)).mapNotNull { i ->
+            liveArray.optJSONObject(i)?.let { obj -> resultFromJson(obj)?.copy(pending = obj.optBoolean("pending")) }
+        }.distinctBy { it.ip }
+        val onlyArray = root.optJSONArray("onlyIps") ?: JSONArray()
+        val only = if (root.optBoolean("hasOnly")) (0 until minOf(onlyArray.length(), DnsScanner.MAX_IMPORTED)).mapNotNull { onlyArray.optString(it).takeIf { ip -> DnsScanner.isValidIpv4(ip) } }.distinct() else null
+        if (checked.isEmpty() && live.isEmpty()) null else PausedScan(checked, live, only, root.optString("network"))
+    } catch (_: Exception) { null }
 
     fun loadHistory(context: Context): List<ScanRecord> {
         return try {
-            val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .getString(KEY_HISTORY, null) ?: return emptyList()
-            val array = JSONArray(raw)
-            (0 until array.length()).map { i ->
-                val obj = array.getJSONObject(i)
-                val resultsArray = obj.getJSONArray("results")
-                val results = (0 until resultsArray.length()).map { j ->
-                    resultFromJson(resultsArray.getJSONObject(j))
-                }
-                ScanRecord(
-                    id = obj.getLong("id"),
-                    network = obj.getString("network"),
-                    timestamp = obj.getLong("time"),
-                    hijackedCount = obj.optInt("hijacked"),
-                    results = results,
-                    partial = obj.optBoolean("partial")
-                )
-            }
-        } catch (e: Exception) {
-            emptyList()
-        }
+            val file = historyFile(context)
+            val raw = if (file.exists()) file.readText().take(20_000_000)
+            else context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_HISTORY, null) ?: return emptyList()
+            parseHistory(JSONArray(raw))
+        } catch (_: Exception) { emptyList() }
     }
 
     fun saveHistory(context: Context, records: List<ScanRecord>) {
-        try {
-            val array = JSONArray()
-            records.take(MAX_RECORDS).forEach { record ->
-                val resultsArray = JSONArray()
-                record.results.forEach { r -> resultsArray.put(resultToJson(r)) }
-                array.put(
-                    JSONObject()
-                        .put("id", record.id)
-                        .put("network", record.network)
-                        .put("time", record.timestamp)
-                        .put("hijacked", record.hijackedCount)
-                        .put("partial", record.partial)
-                        .put("results", resultsArray)
-                )
-            }
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit().putString(KEY_HISTORY, array.toString()).apply()
-        } catch (e: Exception) {
-            // ذخیره تاریخچه نباید برنامه را خراب کند.
-        }
+        try { atomicWrite(historyFile(context), historyToJson(records)) } catch (_: Exception) {}
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_HISTORY).apply()
     }
 }
 
@@ -950,10 +1032,12 @@ private fun TactileButton(
                 .height(effectiveHeight)
                 .background(background, shape)
                 .border(2.dp, lip, shape)
+                .semantics { role = Role.Button }
                 .clickable(
                     interactionSource = interactionSource,
                     indication = null,
-                    enabled = enabled
+                    enabled = enabled,
+                    onClickLabel = text
                 ) {
                     buttonHaptic(strongHaptic)
                     onClick()
@@ -1035,7 +1119,7 @@ private fun IconTriggerButton(
                     shape
                 )
                 .border(2.dp, lip, shape)
-                .semantics { contentDescription = description }
+                .semantics { contentDescription = description; role = Role.Button; selected = open }
                 .combinedClickable(
                     interactionSource = interactionSource,
                     indication = null,
@@ -1336,8 +1420,9 @@ private fun ResolverRow(
             if (onToggleFavorite != null) {
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(48.dp)
                         .clip(RoundedCornerShape(999.dp))
+                        .semantics { contentDescription = if (isFavorite) "برداشتن از علاقه‌مندی‌ها" else "افزودن به علاقه‌مندی‌ها"; role = Role.Button; selected = isFavorite }
                         .clickable {
                             chipHaptic(false)
                             onToggleFavorite(result)
@@ -1544,45 +1629,66 @@ private fun DnsHunterApp(
     val scope = rememberCoroutineScope()
     val palette = LocalPalette.current
 
-    var tab by remember { mutableIntStateOf(0) }
-    var scanning by remember { mutableStateOf(false) }
-    var scanStage by remember { mutableIntStateOf(1) }
-    var hijackedCount by remember { mutableIntStateOf(0) }
-    var checked by remember { mutableIntStateOf(0) }
-    var total by remember { mutableIntStateOf(0) }
-    var healthyCount by remember { mutableIntStateOf(0) }
-    var results by remember { mutableStateOf<List<ResolverResult>>(emptyList()) }
-    var liveResults by remember { mutableStateOf<List<ResolverResult>>(emptyList()) }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var scanning by ScanRuntime.scanning
+    var scanStage by ScanRuntime.stage
+    var hijackedCount by ScanRuntime.hijacked
+    var checked by ScanRuntime.checked
+    var total by ScanRuntime.total
+    var healthyCount by ScanRuntime.healthy
+    var results by ScanRuntime.results
+    var liveResults by ScanRuntime.live
     var history by remember { mutableStateOf(Store.loadHistory(context)) }
     var viewingRecord by remember { mutableStateOf<ScanRecord?>(null) }
     var tunnelDomain by remember { mutableStateOf(Store.loadDomain(context)) }
     var favorites by remember { mutableStateOf(Store.loadFavorites(context)) }
     var listUpdatedAt by remember { mutableStateOf(Store.loadListUpdatedAt(context)) }
     var updatingList by remember { mutableStateOf(false) }
-    var retesting by remember { mutableStateOf(false) }
-    var retestJob by remember { mutableStateOf<Job?>(null) }
+    var retesting by ScanRuntime.retesting
+    var retestJob by remember { mutableStateOf(ScanRuntime.retestJob) }
     var showGuide by remember { mutableStateOf(!Store.loadGuideSeen(context)) }
-    var showSplash by remember { mutableStateOf(true) }
+    var showSplash by remember { mutableStateOf(!ScanRuntime.splashShown) }
     LaunchedEffect(Unit) {
-        delay(2100)
-        showSplash = false
+        if (showSplash) {
+            delay(2100)
+            ScanRuntime.splashShown = true
+            showSplash = false
+        }
     }
     var quickMode by remember { mutableStateOf(Store.loadQuickMode(context)) }
     var qualityInfo by remember { mutableStateOf<ResolverResult?>(null) }
     var infoMessage by remember { mutableStateOf<String?>(null) }
-    var canResume by remember { mutableStateOf(false) }
-    val checkedIps = remember { mutableSetOf<String>() }
-    val checkedLock = remember { Any() }
-    var resumeOnlyIps by remember { mutableStateOf<List<String>?>(null) }
+    var canResume by ScanRuntime.canResume
+    val checkedIps = ScanRuntime.checkedIps
+    val checkedLock = ScanRuntime.checkedLock
+    var resumeOnlyIps by remember { mutableStateOf(ScanRuntime.resumeOnlyIps) }
     var networkLabel by remember { mutableStateOf(detectNetwork(context)) }
-    var scanJob by remember { mutableStateOf<Job?>(null) }
+    var scanJob by remember { mutableStateOf(ScanRuntime.job) }
     // مرحله‌ای که کاربر در آن «پایان و دیدن نتیجه‌ها» را زده است.
     val finishAtStage = remember { AtomicInteger(0) }
-    var finishing by remember { mutableStateOf(false) }
-    var generation by remember { mutableIntStateOf(0) }
+    var finishing by ScanRuntime.finishing
+    var generation by remember { mutableIntStateOf(ScanRuntime.generation) }
     var defaultResolverCount by remember { mutableIntStateOf(DnsScanner.loadResolvers(context).size) }
     var customResolvers by remember { mutableStateOf(Store.loadCustomResolvers(context)) }
     var sourceLabel by remember { mutableStateOf(Store.loadSourceLabel(context)) }
+    LaunchedEffect(scanJob) { ScanRuntime.job = scanJob }
+    LaunchedEffect(retestJob) { ScanRuntime.retestJob = retestJob }
+    LaunchedEffect(generation) { ScanRuntime.generation = generation }
+    LaunchedEffect(resumeOnlyIps) { ScanRuntime.resumeOnlyIps = resumeOnlyIps }
+    // بازیابی اسکن متوقف/کشته‌شده از چک‌پوینت روی گوشی.
+    LaunchedEffect(Unit) {
+        if (!scanning && !canResume) {
+            val paused = withContext(Dispatchers.IO) { Store.loadPausedScan(context)?.let { Store.decodePaused(it) } }
+            if (paused != null) {
+                synchronized(checkedLock) { checkedIps.clear(); checkedIps.addAll(paused.checked) }
+                synchronized(liveLock) { liveBuffer.clear(); paused.live.forEach { liveBuffer[it.ip] = it } }
+                liveResults = paused.live
+                results = paused.live.filter { !it.pending }
+                resumeOnlyIps = paused.onlyIps
+                canResume = true
+            }
+        }
+    }
     val offlinePacks = remember(defaultResolverCount) { DnsScanner.offlinePacks(context) }
     val resolverCount = if (customResolvers.isNotEmpty()) customResolvers.size else defaultResolverCount
 
@@ -1615,13 +1721,14 @@ private fun DnsHunterApp(
         ActivityResultContracts.CreateDocument("text/plain")
     ) { uri ->
         if (uri != null) {
-            try {
-                context.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(pendingExport.toByteArray(Charsets.UTF_8))
+            val text = pendingExport
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    try {
+                        context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray(Charsets.UTF_8)) } != null
+                    } catch (_: Exception) { false }
                 }
-                Toast.makeText(context, "فایل txt ذخیره شد", Toast.LENGTH_SHORT).show()
-            } catch (e: Exception) {
-                Toast.makeText(context, "ذخیره فایل نشد", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, if (ok) "فایل txt ذخیره شد" else "ذخیره فایل نشد", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -1656,38 +1763,25 @@ private fun DnsHunterApp(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            try {
-                val text = context.contentResolver.openInputStream(uri)?.use { input ->
-                    val buf = ByteArray(2_000_000)
-                    var total = 0
-                    while (total < buf.size) {
-                        val n = input.read(buf, total, buf.size - total)
-                        if (n < 0) break
-                        total += n
-                    }
-                    String(buf, 0, total, Charsets.UTF_8)
-                }.orEmpty()
-                val parsed = DnsScanner.parseImport(text)
-                val ips = parsed.ips
-                if (ips.isEmpty()) {
-                    Toast.makeText(
-                        context,
-                        "توی این فایل آی‌پی درستی پیدا نشد؛ فایل txt یا csv یا json لیست ریزالور را انتخاب کن",
-                        Toast.LENGTH_LONG
-                    ).show()
-                } else {
-                    customResolvers = ips
-                    Store.saveCustomResolvers(context, ips)
-                    sourceLabel = "لیست واردشده از فایل"
-                    Store.saveSourceLabel(context, sourceLabel)
-                    Toast.makeText(
-                        context,
-                        importSummary(parsed, "از فایل وارد شد"),
-                        Toast.LENGTH_LONG
-                    ).show()
+            scope.launch {
+                val parsed = withContext(Dispatchers.IO) {
+                    try {
+                        val text = context.contentResolver.openInputStream(uri)?.use { input ->
+                            val buf = ByteArray(2_000_000); var total = 0
+                            while (total < buf.size) { val n = input.read(buf, total, buf.size - total); if (n < 0) break; total += n }
+                            String(buf, 0, total, Charsets.UTF_8)
+                        }.orEmpty()
+                        DnsScanner.parseImport(text)
+                    } catch (_: Exception) { null }
                 }
-            } catch (e: Exception) {
-                Toast.makeText(context, "فایل خوانده نشد؛ دوباره تلاش کن", Toast.LENGTH_SHORT).show()
+                if (parsed == null || parsed.ips.isEmpty()) {
+                    Toast.makeText(context, "توی این فایل آی‌پی درستی پیدا نشد؛ فایل txt یا csv یا json لیست ریزالور را انتخاب کن", Toast.LENGTH_LONG).show()
+                } else {
+                    customResolvers = parsed.ips
+                    withContext(Dispatchers.IO) { Store.saveCustomResolvers(context, parsed.ips) }
+                    sourceLabel = "لیست واردشده از فایل"; Store.saveSourceLabel(context, sourceLabel)
+                    Toast.makeText(context, importSummary(parsed, "از فایل وارد شد"), Toast.LENGTH_LONG).show()
+                }
             }
         }
     }
@@ -1696,13 +1790,14 @@ private fun DnsHunterApp(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
         if (uri != null) {
-            try {
-                context.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(pendingBackup.toByteArray(Charsets.UTF_8))
+            val text = pendingBackup
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    try {
+                        context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray(Charsets.UTF_8)) } != null
+                    } catch (_: Exception) { false }
                 }
-                Toast.makeText(context, "پشتیبان ذخیره شد", Toast.LENGTH_SHORT).show()
-            } catch (e: Exception) {
-                Toast.makeText(context, "پشتیبان ذخیره نشد؛ دوباره تلاش کن", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, if (ok) "پشتیبان ذخیره شد" else "پشتیبان ذخیره نشد؛ دوباره تلاش کن", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -1710,29 +1805,35 @@ private fun DnsHunterApp(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            try {
-                val text = context.contentResolver.openInputStream(uri)
-                    ?.bufferedReader()?.use { it.readText() }.orEmpty()
-                if (Store.importBackup(context, text)) {
-                    history = Store.loadHistory(context)
-                    favorites = Store.loadFavorites(context)
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    try {
+                        val text = context.contentResolver.openInputStream(uri)?.use { input ->
+                            val buf = ByteArray(20_000_000); var total = 0
+                            while (total < buf.size) { val n = input.read(buf, total, buf.size - total); if (n < 0) break; total += n }
+                            if (input.read() >= 0) return@withContext false
+                            String(buf, 0, total, Charsets.UTF_8)
+                        }.orEmpty()
+                        Store.importBackup(context, text)
+                    } catch (_: Exception) { false }
+                }
+                if (ok) {
+                    history = withContext(Dispatchers.IO) { Store.loadHistory(context) }
+                    favorites = withContext(Dispatchers.IO) { Store.loadFavorites(context) }
+                    customResolvers = withContext(Dispatchers.IO) { Store.loadCustomResolvers(context) }
+                    tunnelDomain = Store.loadDomain(context)
+                    sourceLabel = Store.loadSourceLabel(context)
                     Toast.makeText(context, "پشتیبان برگشت؛ تاریخچه و علاقه‌مندی‌ها آمدند", Toast.LENGTH_LONG).show()
                 } else {
-                    Toast.makeText(
-                        context,
-                        "این فایل پشتیبان DNS Hunter نیست؛ فایل درست را انتخاب کن",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    Toast.makeText(context, "این فایل پشتیبان DNS Hunter نیست؛ فایل درست را انتخاب کن", Toast.LENGTH_LONG).show()
                 }
-            } catch (e: Exception) {
-                Toast.makeText(context, "فایل خوانده نشد؛ دوباره تلاش کن", Toast.LENGTH_SHORT).show()
             }
         }
     }
 
     // بافر زنده وسط اسکن؛ هر ۳۰۰ میلی‌ثانیه یکجا روی صفحه می‌نشیند تا رابط گیر نکند.
-    val liveBuffer = remember { LinkedHashMap<String, ResolverResult>() }
-    val liveLock = remember { Any() }
+    val liveBuffer = ScanRuntime.liveBuffer
+    val liveLock = ScanRuntime.liveLock
     var liveDirty by remember { mutableStateOf(false) }
 
     fun publishLive() {
@@ -1794,9 +1895,30 @@ private fun DnsHunterApp(
         }
     }
 
+    fun shareText(text: String, title: String) {
+        try {
+            val lines = text.lines().filter { it.isNotBlank() }
+            val safe = if (lines.size > 200) lines.take(200).joinToString("\n") else text
+            if (lines.size > 200) Toast.makeText(context, "برای اشتراک فقط ۲۰۰ تای اول فرستاده شد؛ برای همه از خروجی فایل استفاده کن", Toast.LENGTH_LONG).show()
+            val intent = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, safe) }
+            context.startActivity(Intent.createChooser(intent, title))
+        } catch (_: Exception) {
+            Toast.makeText(context, "برنامه‌ای برای اشتراک پیدا نشد", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     fun copyText(text: String, message: String) {
         clipboard.setText(AnnotatedString(text))
         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    }
+
+    fun saveCheckpoint(network: String = networkLabel) {
+        val checkedSnapshot = synchronized(checkedLock) { checkedIps.toSet() }
+        val liveSnapshot = synchronized(liveLock) { liveBuffer.values.toList() }
+        if (checkedSnapshot.isEmpty() && liveSnapshot.isEmpty()) return
+        scanScope.launch(Dispatchers.IO) {
+            Store.savePausedScan(context.applicationContext, Store.encodePaused(checkedSnapshot, liveSnapshot, resumeOnlyIps, network))
+        }
     }
 
     fun stopScan() {
@@ -1808,6 +1930,7 @@ private fun DnsHunterApp(
         ScanService.stop(context)
         // ادامه از همان‌جا ممکن است؛ بررسی‌شده‌ها و سالم‌ها نگه داشته می‌شوند.
         canResume = synchronized(checkedLock) { checkedIps.isNotEmpty() }
+        if (canResume) saveCheckpoint()
     }
 
     /**
@@ -1842,6 +1965,10 @@ private fun DnsHunterApp(
     }
 
     fun startScan(onlyIps: List<String>? = null, resume: Boolean = false, finishImmediately: Boolean = false) {
+        if (scanning || retesting) {
+            Toast.makeText(context, "یک اسکن در حال انجام است؛ اول همان را تمام یا متوقف کن", Toast.LENGTH_SHORT).show()
+            return
+        }
         networkLabel = detectNetwork(context)
         if (networkLabel == "بدون شبکه") {
             infoMessage = "اینترنت وصل نیست. اول وای‌فای یا دیتای گوشی را وصل کن، بعد دوباره اسکن بزن."
@@ -1852,6 +1979,9 @@ private fun DnsHunterApp(
             return
         }
         ensureNotificationPermission()
+        if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            Toast.makeText(context, "اعلان‌ها خاموش‌اند؛ اسکن ادامه دارد ولی بیرون برنامه اعلان پیشرفت نمی‌آید. از تنظیمات برنامه اعلان را روشن کن", Toast.LENGTH_LONG).show()
+        }
         // اسکن در پس‌زمینه هم زنده بماند؛ دکمه توقف اعلان همین stopScan را می‌زند.
         ScanService.onStopRequested = { stopScan() }
         ScanService.onFinishRequested = { finishScan() }
@@ -1880,22 +2010,24 @@ private fun DnsHunterApp(
             synchronized(liveLock) { liveBuffer.clear() }
             synchronized(checkedLock) { checkedIps.clear() }
             resumeOnlyIps = onlyIps
+            Store.clearPausedScan(context.applicationContext)
             seedAlive = emptyList()
             skipIps = emptySet()
             canResume = false
         }
         // انتشار دسته‌ای لیست زنده
         val flushJob = scanScope.launch {
+            var flushTicks = 0
             while (myGeneration == generation) {
                 delay(300)
+                if (++flushTicks % 17 == 0) saveCheckpoint(scanNetwork)
                 if (liveDirty && myGeneration == generation) publishLive()
                 // تغییر شبکه وسط اسکن: اسکن می‌ایستد و ساده گفته می‌شود چه شد.
                 val nowNetwork = detectNetwork(context)
-                if (myGeneration == generation && nowNetwork != scanNetwork &&
-                    nowNetwork != "VPN روشن است" && scanNetwork != "VPN روشن است"
-                ) {
+                if (myGeneration == generation && nowNetwork.substringBefore(" •") != scanNetwork.substringBefore(" •")) {
                     stopScan()
                     canResume = false
+                    Store.clearPausedScan(context.applicationContext)
                     synchronized(checkedLock) { checkedIps.clear() }
                     networkLabel = nowNetwork
                     infoMessage = "شبکه وسط اسکن عوض شد ($scanNetwork به $nowNetwork)، برای همین اسکن ایستاد. روی شبکه جدید دوباره اسکن بزن تا نتیجه درست باشد."
@@ -1920,7 +2052,7 @@ private fun DnsHunterApp(
                                 lastNotifiedPercent = percent
                                 ScanService.updateProgress(
                                     context.applicationContext, percent,
-                                    "پیشرفت ${faPercent(percent)} — ${fa(healthy)} ریزالور سالم"
+                                    "مرحله ${fa(stage)} — پیشرفت ${faPercent(percent)} — ${fa(healthy)} ریزالور سالم"
                                 )
                             }
                         }
@@ -1967,6 +2099,7 @@ private fun DnsHunterApp(
                     )
                     history = (listOf(record) + history).take(30)
                     Store.saveHistory(context.applicationContext, history)
+                    Store.clearPausedScan(context.applicationContext)
                     notifyScanFinished(context.applicationContext, outcome.results, outcome.partial)
                     buttonHaptic(true)
                     canResume = false
@@ -2001,6 +2134,11 @@ private fun DnsHunterApp(
     fun quickRetest(source: List<ResolverResult>) {
         val top = source.take(10)
         if (top.isEmpty() || retesting || scanning) return
+        networkLabel = detectNetwork(context)
+        if (networkLabel == "بدون شبکه") {
+            infoMessage = "اینترنت وصل نیست. اول وای‌فای یا دیتای گوشی را وصل کن، بعد دوباره تست بزن."
+            return
+        }
         ensureNotificationPermission()
         retesting = true
         ScanService.onStopRequested = { retestJob?.cancel() }
@@ -2015,7 +2153,7 @@ private fun DnsHunterApp(
                             if (totalCount > 0) doneCount * 100 / totalCount else 0
                         ScanService.updateProgress(
                             context.applicationContext, percent,
-                            "پیشرفت ${faPercent(percent)} — ${fa(healthy)} ریزالور سالم"
+                            "مرحله ${fa(stage)} — پیشرفت ${faPercent(percent)} — ${fa(healthy)} ریزالور سالم"
                         )
                     },
                     onFound = { },
@@ -2054,18 +2192,23 @@ private fun DnsHunterApp(
                     val connection = url.openConnection() as java.net.HttpURLConnection
                     connection.connectTimeout = 15000
                     connection.readTimeout = 20000
-                    val text = connection.inputStream.bufferedReader().use { it.readText() }
+                    if (connection.responseCode !in 200..299) return@withContext "اینترنت یا منبع لیست در دسترس نیست؛ همان لیست قبلی ماند"
+                    val text = connection.inputStream.use { input ->
+                        val buf = ByteArray(2_000_000); var total = 0
+                        while (total < buf.size) { val n = input.read(buf, total, buf.size - total); if (n < 0) break; total += n }
+                        String(buf, 0, total, Charsets.UTF_8)
+                    }
                     val fresh = DnsScanner.parseIps(text)
                     if (fresh.isEmpty()) {
                         "لیست تازه‌ای پیدا نشد؛ همان لیست قبلی ماند"
                     } else {
-                        val merged = (DnsScanner.loadResolvers(context) + fresh).distinct()
-                        DnsScanner.updatedListFile(context)
-                            .writeText(merged.joinToString("\n"))
+                        val merged = (DnsScanner.loadResolvers(context) + fresh).distinct().take(DnsScanner.MAX_IMPORTED)
+                        val target = DnsScanner.updatedListFile(context)
+                        val temp = java.io.File(target.parentFile, target.name + ".tmp")
+                        temp.writeText(merged.joinToString("\n"))
+                        if (!temp.renameTo(target)) { target.writeText(merged.joinToString("\n")); temp.delete() }
                         val now = System.currentTimeMillis()
                         Store.saveListUpdatedAt(context, now)
-                        listUpdatedAt = now
-                        defaultResolverCount = merged.size
                         "لیست به‌روز شد: ${fa(merged.size)} ریزالور"
                     }
                 } catch (e: Exception) {
@@ -2073,6 +2216,8 @@ private fun DnsHunterApp(
                 }
             }
             updatingList = false
+            listUpdatedAt = Store.loadListUpdatedAt(context)
+            defaultResolverCount = withContext(Dispatchers.IO) { DnsScanner.loadResolvers(context).size }
             Toast.makeText(context, message, Toast.LENGTH_LONG).show()
         }
     }
@@ -2175,20 +2320,10 @@ private fun DnsHunterApp(
                                 appendLine("${fa(index + 1)}. ${r.ip} · پینگ ${fa(r.pingMs)}ms · ${r.quality} ${fa(r.score)}")
                             }
                         }
-                        val intent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, report)
-                        }
-                        context.startActivity(Intent.createChooser(intent, "اشتراک گزارش اسکن"))
+                        shareText(report, "اشتراک گزارش اسکن")
                     },
                     onShareText = { ips ->
-                        val intent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, ips.joinToString("\n"))
-                        }
-                        context.startActivity(
-                            Intent.createChooser(intent, "اشتراک لیست ریزالورها")
-                        )
+                        shareText(ips.joinToString("\n"), "اشتراک لیست ریزالورها")
                     }
                 )
                 2 -> HistoryScreen(
@@ -2249,6 +2384,7 @@ private fun DnsHunterApp(
                                         conn.connectTimeout = 15000
                                         conn.readTimeout = 20000
                                         conn.instanceFollowRedirects = true
+                                        if (conn.responseCode !in 200..299 || conn.url.protocol != "https") return@withContext null
                                         val body = conn.inputStream.use { input ->
                                             val buf = ByteArray(2_000_000)
                                             var total = 0
@@ -2341,13 +2477,7 @@ private fun DnsHunterApp(
                         val text = customResolvers
                             .ifEmpty { DnsScanner.loadResolvers(context) }
                             .joinToString("\n")
-                        val intent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, text)
-                        }
-                        context.startActivity(
-                            Intent.createChooser(intent, "اشتراک لیست ریزالورها")
-                        )
+                        shareText(text, "اشتراک لیست ریزالورها")
                     }
                 )
             }
@@ -3232,13 +3362,13 @@ private fun ResultsScreen(
     onShareReport: () -> Unit
 ) {
     val palette = LocalPalette.current
-    var pingLimit by remember { mutableIntStateOf(0) }
-    var customPingText by remember { mutableStateOf("") }
-    var qualityFilter by remember { mutableStateOf("همه") }
-    var sortByPing by remember { mutableStateOf(false) }
-    var search by remember { mutableStateOf("") }
-    var favoritesOnly by remember { mutableStateOf(false) }
-    var domainOnly by remember { mutableStateOf(false) }
+    var pingLimit by rememberSaveable { mutableIntStateOf(0) }
+    var customPingText by rememberSaveable { mutableStateOf("") }
+    var qualityFilter by rememberSaveable { mutableStateOf("همه") }
+    var sortByPing by rememberSaveable { mutableStateOf(false) }
+    var search by rememberSaveable { mutableStateOf("") }
+    var favoritesOnly by rememberSaveable { mutableStateOf(false) }
+    var domainOnly by rememberSaveable { mutableStateOf(false) }
     // تریگرها: پیش‌فرض بسته تا لیست همون اول دیده بشه و صفحه شلوغ نباشه.
     var filtersOpen by remember { mutableStateOf(false) }
     var toolsOpen by remember { mutableStateOf(false) }
@@ -4116,6 +4246,36 @@ private fun SettingsScreen(
                     fontWeight = FontWeight.Bold,
                     color = palette.muted
                 )
+                Spacer(modifier = Modifier.height(7.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TactileButton(
+                        text = "اعلان‌های برنامه",
+                        background = palette.softBg, lip = palette.softBorder, textColor = palette.softText,
+                        onClick = {
+                            try {
+                                context.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                    putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                })
+                            } catch (_: Exception) {}
+                        },
+                        modifier = Modifier.weight(1f), height = 44.dp, radius = 12.dp, fontSize = 12f,
+                        shadowDepth = 3.dp, pressDepth = 2.dp
+                    )
+                    TactileButton(
+                        text = "باتری بدون محدودیت",
+                        background = palette.softBg, lip = palette.softBorder, textColor = palette.softText,
+                        onClick = {
+                            try { context.startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } catch (_: Exception) {}
+                        },
+                        modifier = Modifier.weight(1f), height = 44.dp, radius = 12.dp, fontSize = 12f,
+                        shadowDepth = 3.dp, pressDepth = 2.dp
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    "اگر گوشی اسکن پس‌زمینه را می‌کشد، اعلان را روشن کن و در تنظیمات باتری برای DNS Hunter حالت بدون محدودیت را انتخاب کن.",
+                    fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                )
             }
         }
 
@@ -4238,7 +4398,7 @@ private fun SettingsScreen(
                         color = palette.ink
                     )
                     Text(
-                        "نسخه ۱٫۳",
+                        "نسخه ${fa(BuildConfig.VERSION_NAME)}",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = palette.muted
@@ -4291,7 +4451,7 @@ private fun SettingsScreen(
 
         TriggerSection(title = "بسته‌های آماده آفلاین") {
             PanelCard(modifier = Modifier.fillMaxWidth()) {
-                var selectedPackId by remember { mutableStateOf("all") }
+                var selectedPackId by rememberSaveable { mutableStateOf("all") }
                 val selectedPack = offlinePacks.firstOrNull { it.id == selectedPackId }
                 Column {
                     Text(
@@ -4408,7 +4568,7 @@ private fun SettingsScreen(
 
         TriggerSection(title = "وارد کردن لیست ریزالور") {
         PanelCard(modifier = Modifier.fillMaxWidth()) {
-                    var importText by remember { mutableStateOf("") }
+                    var importText by rememberSaveable { mutableStateOf("") }
                     Column {
                         Text(
                             "وارد کردن لیست ریزالور",
@@ -4443,9 +4603,13 @@ private fun SettingsScreen(
                             )
                         }
                         if (importText.isNotBlank()) {
-                            val preview = remember(importText) {
-                                if (importText.trim().startsWith("https://")) null
-                                else DnsScanner.parseImport(importText)
+                            var preview by remember { mutableStateOf<DnsScanner.ImportResult?>(null) }
+                            LaunchedEffect(importText) {
+                                if (importText.trim().startsWith("https://")) preview = null
+                                else {
+                                    delay(300)
+                                    preview = withContext(Dispatchers.IO) { DnsScanner.parseImport(importText) }
+                                }
                             }
                             Spacer(modifier = Modifier.height(5.dp))
                             Text(

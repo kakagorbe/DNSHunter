@@ -35,23 +35,36 @@ class ScanService : Service() {
         super.onCreate()
         instance = this
         createChannel(this)
-        // صفحه خاموش هم پردازنده بیدار بماند تا اسکن نصفه نماند؛
-        // سقف نیم‌ساعت دارد تا اگر چیزی گیر کرد باتری خالی نشود.
+        // قفل بیداری فقط با شروع واقعی اسکن گرفته می‌شود، نه با هر اینتنت.
+    }
+
+    private fun acquireWakeLock() {
         try {
-            val power = getSystemService(Context.POWER_SERVICE) as PowerManager
-            wakeLock = power.newWakeLock(
-                PowerManager.PARTIAL_WAKE_LOCK, "DNSHunter:scan"
-            ).apply {
-                setReferenceCounted(false)
-                acquire(30 * 60 * 1000L)
+            if (wakeLock == null) {
+                val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+                wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DNSHunter:scan").apply {
+                    setReferenceCounted(false)
+                }
             }
-        } catch (e: Exception) {
-            // بدون قفل بیداری هم اسکن در پس‌زمینه ادامه دارد.
-        }
+            // هر شروع/پیشرفت سقف را تازه می‌کند تا اسکن بزرگ صفحه‌خاموش نخوابد؛
+            // سقف هر بار نیم‌ساعت است تا باتری بی‌نهایت خالی نشود.
+            wakeLock?.acquire(30 * 60 * 1000L)
+        } catch (_: Exception) {}
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        try { onStopRequested?.invoke() } catch (_: Exception) {}
+        stopSelfSafely()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_DISMISSED) {
+            notificationDismissed = true
+            notificationShown = false
+            return START_NOT_STICKY
+        }
         if (intent?.action == ACTION_FINISH) {
+            if (onFinishRequested == null) { stopSelfSafely(); return START_NOT_STICKY }
             // پایان زودهنگام: سرویس نمی‌خوابد؛ اسکن پیدا‌شده‌ها را
             // نهایی می‌کند و خودش در پایان سرویس را متوقف می‌کند.
             try {
@@ -78,40 +91,28 @@ class ScanService : Service() {
         }
         intent?.getStringExtra(EXTRA_TEXT)?.let { lastText = it }
         active = true
-        if (appForeground) {
-            // داخل برنامه اعلان پیشرفت لازم نیست؛ سرویس و قفل بیداری
-            // می‌مانند تا با خروج کاربر اعلان فوراً برگردد.
-            running = true
-            hideNotification()
-            return START_NOT_STICKY
-        }
+        acquireWakeLock()
+        // قرارداد startForegroundService همیشه اول انجام می‌شود تا برگشت سریع
+        // کاربر یا چرخش صفحه باعث کرش did-not-start-in-time نشود؛ بعد اگر
+        // برنامه جلو است اعلان پنهان می‌شود.
         val notification = buildNotification(this, lastPercent, lastText)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    NOTIFICATION_ID, notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-                )
-            } else {
-                startForeground(NOTIFICATION_ID, notification)
-            }
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else startForeground(NOTIFICATION_ID, notification)
             running = true
-            notificationShown = true
-        } catch (e: Exception) {
-            // اگر اندروید ارتقای سرویس از پس‌زمینه را نپذیرفت، دست‌کم
-            // اعلان معمولی پیشرفت دیده شود؛ خود اسکن هم ادامه دارد،
-            // هرچند در این حالت سیستم ممکن است برنامه را زودتر ببندد.
+            notificationShown = !notificationDismissed
+            if (appForeground || notificationDismissed) hideNotification()
+        } catch (_: Exception) {
             running = true
-            try {
-                val manager =
-                    getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                manager.notify(NOTIFICATION_ID, notification)
-                notificationShown = true
-            } catch (ignored: Exception) {
-                notificationShown = false
+            if (!appForeground && !notificationDismissed) {
+                try {
+                    val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    manager.notify(NOTIFICATION_ID, notification)
+                    notificationShown = true
+                } catch (_: Exception) { notificationShown = false }
             }
         }
-        // اگر سیستم برنامه را کشت، سرویس خالی و بدون اسکن برنگردد.
         return START_NOT_STICKY
     }
 
@@ -161,6 +162,7 @@ class ScanService : Service() {
         private const val ACTION_START = "com.dnshunter.app.SCAN_START"
         private const val ACTION_STOP = "com.dnshunter.app.SCAN_STOP"
         private const val ACTION_FINISH = "com.dnshunter.app.SCAN_FINISH"
+        private const val ACTION_DISMISSED = "com.dnshunter.app.SCAN_DISMISSED"
         private const val EXTRA_PERCENT = "percent"
         private const val EXTRA_TEXT = "text"
         private const val CHANNEL_ID = "scan_running"
@@ -183,6 +185,8 @@ class ScanService : Service() {
 
         @Volatile
         private var notificationShown = false
+        @Volatile
+        private var notificationDismissed = false
 
         /** برنامه روی صفحه است؛ اعلان پیشرفت در این حالت پنهان می‌شود. */
         @Volatile
@@ -205,8 +209,14 @@ class ScanService : Service() {
             appForeground = foreground
             if (foreground) {
                 instance?.hideNotification()
+                try {
+                    val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    manager.cancel(NOTIFICATION_ID)
+                } catch (_: Exception) {}
+                notificationShown = false
                 return
             }
+            notificationDismissed = false
             if (!active) return
             try {
                 val intent = Intent(context, ScanService::class.java).apply {
@@ -239,6 +249,7 @@ class ScanService : Service() {
         /** شروع سرویس؛ فقط وقتی برنامه جلو است صدا زده می‌شود. */
         fun start(context: Context, text: String) {
             active = true
+            notificationDismissed = false
             lastPercent = 0
             lastText = text
             try {
@@ -267,7 +278,8 @@ class ScanService : Service() {
         fun updateProgress(context: Context, percent: Int, text: String) {
             lastPercent = percent
             lastText = text
-            if (!active) return
+            if (!active || notificationDismissed) return
+            instance?.acquireWakeLock()
             if (appForeground) {
                 if (notificationShown) instance?.hideNotification()
                 return
@@ -284,6 +296,11 @@ class ScanService : Service() {
 
         fun stop(context: Context) {
             active = false
+            notificationDismissed = false
+            try {
+                val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                manager.cancel(NOTIFICATION_ID)
+            } catch (_: Exception) {}
             notificationShown = false
             onStopRequested = null
             onFinishRequested = null
@@ -370,12 +387,22 @@ class ScanService : Service() {
                 .setCustomBigContentView(full)
                 .setContentIntent(openPending)
                 .setCategory(Notification.CATEGORY_PROGRESS)
-                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
+                .setDeleteIntent(PendingIntent.getService(
+                    context, 13,
+                    Intent(context, ScanService::class.java).apply { action = ACTION_DISMISSED },
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                ))
                 .setShowWhen(false)
                 // نوار پیشرفت سیستم عمداً تنظیم نمی‌شود؛ نوار طلایی
                 // چیدمان سفارشی کافی است و دو نوار روی هم نمی‌افتند.
+                .apply {
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+                    }
+                }
                 .build()
         }
 

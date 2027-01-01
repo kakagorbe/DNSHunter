@@ -24,17 +24,32 @@ android {
         applicationId = "com.dnshunter.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "2.0"
         resourceConfigurations += listOf("en", "fa")
         vectorDrawables {
             useSupportLibrary = true
         }
     }
 
+    signingConfigs {
+        // امضای انتشار فقط از متغیرهای محیطی CI خوانده می‌شود؛ هیچ رازی در ریپو نیست.
+        val keystorePath = System.getenv("DNSHUNTER_KEYSTORE_PATH")
+        if (!keystorePath.isNullOrBlank()) {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("DNSHUNTER_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("DNSHUNTER_KEY_ALIAS")
+                keyPassword = System.getenv("DNSHUNTER_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = signingConfigs.findByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -50,6 +65,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     packaging {
         resources {
@@ -79,15 +95,23 @@ abstract class DownloadFontsTask : DefaultTask() {
         fonts.forEach { (name, url) ->
             val target = File(fontDir, name)
             if (!target.exists() || target.length() == 0L) {
-                URI(url).toURL().openStream().use { input ->
-                    target.outputStream().use { output -> input.copyTo(output) }
+                val connection = URI(url).toURL().openConnection().apply {
+                    connectTimeout = 20000
+                    readTimeout = 30000
                 }
+                val temp = File(fontDir, "$name.tmp")
+                connection.getInputStream().use { input ->
+                    temp.outputStream().use { output -> input.copyTo(output) }
+                }
+                check(temp.length() > 10000) { "Downloaded font is incomplete: $name" }
+                check(temp.renameTo(target)) { "Could not store font: $name" }
             }
         }
     }
 }
 
 val downloadFonts by tasks.registering(DownloadFontsTask::class) {
+    inputs.property("fontUrlsVersion", 2)
     outputDir.set(layout.buildDirectory.dir("generated/res/fonts"))
 }
 
@@ -195,6 +219,7 @@ abstract class GenerateIconTask : DefaultTask() {
 }
 
 val generateIcon by tasks.registering(GenerateIconTask::class) {
+    inputs.files(file("icon/icon.b64"), file("icon/globe.b64"))
     outputDir.set(layout.buildDirectory.dir("generated/res/icon"))
 }
 
@@ -221,6 +246,7 @@ abstract class GenerateSoundTask : DefaultTask() {
 }
 
 val generateSound by tasks.registering(GenerateSoundTask::class) {
+    inputs.files(fileTree("sound") { include("*.b64") })
     outputDir.set(layout.buildDirectory.dir("generated/res/sound"))
 }
 
@@ -253,4 +279,27 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     debugImplementation("androidx.compose.ui:ui-tooling")
+}
+
+// بیلد انتشار بدون امضا نباید بی‌صدا APK نصب‌نشدنی بدهد.
+tasks.configureEach {
+    if (name in setOf("assembleRelease", "packageRelease", "bundleRelease")) {
+        doFirst {
+            val required = listOf(
+                "DNSHUNTER_KEYSTORE_PATH", "DNSHUNTER_KEYSTORE_PASSWORD",
+                "DNSHUNTER_KEY_ALIAS", "DNSHUNTER_KEY_PASSWORD"
+            )
+            val missing = required.filter { System.getenv(it).isNullOrBlank() }
+            val allowUnsigned = System.getenv("DNSHUNTER_ALLOW_UNSIGNED_RELEASE") == "1"
+            check(allowUnsigned || missing.isEmpty()) {
+                "Release signing is not configured. Missing: " + missing.joinToString() +
+                    ". Set DNSHUNTER_ALLOW_UNSIGNED_RELEASE=1 only for a compile check."
+            }
+            if (missing.isEmpty()) {
+                check(file(System.getenv("DNSHUNTER_KEYSTORE_PATH")).exists()) {
+                    "DNSHUNTER_KEYSTORE_PATH does not exist"
+                }
+            }
+        }
+    }
 }
