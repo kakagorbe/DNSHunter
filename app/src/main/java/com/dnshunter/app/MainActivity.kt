@@ -16,6 +16,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -45,6 +46,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -665,6 +667,32 @@ private fun PanelCard(
     }
 }
 
+/** تریگر بازشونده: عنوان دکمه‌ای که محتوای زیرش را باز و بسته می‌کند. */
+@Composable
+private fun TriggerSection(
+    title: String,
+    initiallyOpen: Boolean = false,
+    content: @Composable () -> Unit
+) {
+    val palette = LocalPalette.current
+    var open by remember { mutableStateOf(initiallyOpen) }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        TactileButton(
+            text = title + if (open) " ▲" else " ▼",
+            background = if (open) PrimaryBg else palette.softBg,
+            lip = if (open) PrimaryLip else palette.softBorder,
+            textColor = if (open) Color.White else palette.softText,
+            onClick = { open = !open },
+            modifier = Modifier.fillMaxWidth(),
+            height = 44.dp, radius = 12.dp, fontSize = 13f,
+            shadowDepth = 3.dp, pressDepth = 2.dp
+        )
+        AnimatedVisibility(visible = open) {
+            Column(modifier = Modifier.fillMaxWidth().padding(top = 7.dp)) { content() }
+        }
+    }
+}
+
 /** فاصله امن بالای صفحه: زیر استاتوس‌بار و ناچ/حفره دوربین هر گوشی. */
 @Composable
 private fun topSafePadding(): Dp {
@@ -857,26 +885,27 @@ private fun ResolverRow(
 @Composable
 private fun TipsCard() {
     val palette = LocalPalette.current
-    PanelCard(modifier = Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text("راهنمای سریع", fontSize = 13.sp, fontWeight = FontWeight.Black, color = palette.ink)
-            Text(
-                "• قبل از اسکن، VPN را خاموش کن.",
-                fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.muted
-            )
-            Text(
-                "• برای وای‌فای و دیتای گوشی جدا اسکن بزن؛ سالم هر شبکه فرق می‌کند.",
-                fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.muted
-            )
-            Text(
-                "• بهترین‌ها را کپی کن و در SlipNet یا WhiteDNS بگذار.",
-                fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.muted
-            )
-            Text(
-                "• وسط اسکن می‌توانی بروی برنامه دیگر؛ اسکن ادامه دارد و پیشرفت را در اعلان می‌بینی.",
-                fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.muted
-            )
-        }
+    TriggerSection(title = "راهنمای سریع") {
+        PanelCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(
+                            "• قبل از اسکن، VPN را خاموش کن.",
+                            fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                        )
+                        Text(
+                            "• برای وای‌فای و دیتای گوشی جدا اسکن بزن؛ سالم هر شبکه فرق می‌کند.",
+                            fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                        )
+                        Text(
+                            "• بهترین‌ها را کپی کن و در SlipNet یا WhiteDNS بگذار.",
+                            fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                        )
+                        Text(
+                            "• وسط اسکن می‌توانی بروی برنامه دیگر؛ اسکن ادامه دارد و پیشرفت را در اعلان می‌بینی.",
+                            fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                        )
+                    }
+                }
     }
 }
 
@@ -2324,6 +2353,13 @@ private fun ResultsScreen(
     var search by remember { mutableStateOf("") }
     var favoritesOnly by remember { mutableStateOf(false) }
     var domainOnly by remember { mutableStateOf(false) }
+    // تریگرها: پیش‌فرض بسته تا لیست همون اول دیده بشه و صفحه شلوغ نباشه.
+    var filtersOpen by remember { mutableStateOf(false) }
+    var toolsOpen by remember { mutableStateOf(false) }
+    val activeFilters = listOf(
+        pingLimit != 0, qualityFilter != "همه", sortByPing,
+        search.isNotBlank(), favoritesOnly, domainOnly
+    ).count { it }
     val baseResults = if (favoritesOnly) favorites else results
     val filtered = baseResults
         .filter { !domainOnly || it.domainOk }
@@ -2375,194 +2411,35 @@ private fun ResultsScreen(
                 )
             }
         }
-        if (hijackedCount > 0) {
-            Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(4.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text(
-                "${fa(hijackedCount)} ریزالور هایجک‌کننده حذف شد.",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                color = palette.warningText
+                "${fa(filtered.size)} ریزالور سالم · روی هرکدام بزن تا آی‌پی‌اش کپی شود." +
+                    if (hijackedCount > 0) " ${fa(hijackedCount)} هایجک‌کننده حذف شد." else "",
+                fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted,
+                modifier = Modifier.weight(1f)
             )
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-
-        if (results.isNotEmpty() || favorites.isNotEmpty()) {
-            // فیلتر پینگ
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                listOf(0 to "همه پینگ‌ها", 100 to "زیر ۱۰۰", 300 to "زیر ۳۰۰", 500 to "زیر ۵۰۰")
-                    .forEach { (limit, title) ->
-                        val active = pingLimit == limit
-                        TactileButton(
-                            text = title,
-                            background = if (active) PrimaryBg else palette.softBg,
-                            lip = if (active) PrimaryLip else palette.softBorder,
-                            textColor = if (active) Color.White else palette.softText,
-                            onClick = { pingLimit = limit },
-                            modifier = Modifier.width(104.dp),
-                            height = 44.dp, radius = 999.dp, fontSize = 13f,
-                            shadowDepth = 3.dp, pressDepth = 2.dp
-                        )
-                    }
-            }
-            Spacer(modifier = Modifier.height(6.dp))
-            // فیلتر کیفیت و مرتب‌سازی
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                listOf("همه", "عالی", "خوب", "متوسط").forEach { quality ->
-                    val active = qualityFilter == quality
-                    TactileButton(
-                        text = quality,
-                        background = if (active) PrimaryBg else palette.softBg,
-                        lip = if (active) PrimaryLip else palette.softBorder,
-                        textColor = if (active) Color.White else palette.softText,
-                        onClick = { qualityFilter = quality },
-                        modifier = Modifier.width(76.dp),
-                        height = 44.dp, radius = 999.dp, fontSize = 13f,
-                        shadowDepth = 3.dp, pressDepth = 2.dp
-                    )
-                }
+            if (scanning && !resultsList.follow && filtered.isNotEmpty()) {
                 TactileButton(
-                    text = if (sortByPing) "مرتب: پینگ" else "مرتب: امتیاز",
+                    text = "برگرد بالا ↑",
                     background = palette.softBg,
                     lip = palette.softBorder,
                     textColor = palette.softText,
-                    onClick = { sortByPing = !sortByPing },
-                    modifier = Modifier.width(116.dp),
-                    height = 44.dp, radius = 999.dp, fontSize = 13f,
-                    shadowDepth = 3.dp, pressDepth = 2.dp
-                )
-            }
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                TactileButton(
-                    text = "★ علاقه‌مندی‌ها (${fa(favorites.size)})",
-                    background = if (favoritesOnly) PrimaryBg else palette.softBg,
-                    lip = if (favoritesOnly) PrimaryLip else palette.softBorder,
-                    textColor = if (favoritesOnly) Color.White else palette.softText,
-                    onClick = { favoritesOnly = !favoritesOnly },
-                    modifier = Modifier.width(150.dp),
-                    height = 44.dp, radius = 999.dp, fontSize = 13f,
-                    shadowDepth = 3.dp, pressDepth = 2.dp
-                )
-                if (hasDomainResults || domainOnly) {
-                    TactileButton(
-                        text = "فقط رسیده به دامنه‌ام",
-                        background = if (domainOnly) PrimaryBg else palette.softBg,
-                        lip = if (domainOnly) PrimaryLip else palette.softBorder,
-                        textColor = if (domainOnly) Color.White else palette.softText,
-                        onClick = { domainOnly = !domainOnly },
-                        modifier = Modifier.width(160.dp),
-                        height = 44.dp, radius = 999.dp, fontSize = 13f,
-                        shadowDepth = 3.dp, pressDepth = 2.dp
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(6.dp))
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                OutlinedTextField(
-                    value = search,
-                    onValueChange = { search = it },
-                    placeholder = { Text("جست‌وجوی آی‌پی…") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = palette.ink,
-                        unfocusedTextColor = palette.ink,
-                        focusedBorderColor = PrimaryBg,
-                        unfocusedBorderColor = palette.softBorder,
-                        focusedContainerColor = palette.card,
-                        unfocusedContainerColor = palette.card,
-                        cursorColor = PrimaryBg
-                    )
-                )
-            }
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "${fa(filtered.size)} ریزالور با این فیلتر · روی هر ریزالور بزن تا آی‌پی‌اش کپی شود.",
-                    fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted,
-                    modifier = Modifier.weight(1f)
-                )
-                if (scanning && !resultsList.follow && filtered.isNotEmpty()) {
-                    TactileButton(
-                        text = "برگرد بالا ↑",
-                        background = palette.softBg,
-                        lip = palette.softBorder,
-                        textColor = palette.softText,
-                        onClick = {
-                            resultsList.follow = true
-                            scope.launch { resultsList.listState.scrollToItem(0) }
-                        },
-                        modifier = Modifier.width(104.dp),
-                        height = 44.dp, radius = 12.dp, fontSize = 13f,
-                        shadowDepth = 3.dp, pressDepth = 2.dp
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(7.dp))
-        }
-
-        if (baseResults.isEmpty()) {
-            PanelCard(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    if (favoritesOnly) {
-                        "هنوز علاقه‌مندی نداری؛ روی ستاره کنار هر ریزالور بزن تا اینجا بیاید."
-                    } else if (scanning) {
-                        "در حال بررسی… ریزالورهای سالم همین‌جا ظاهر می‌شوند."
-                    } else {
-                        "هنوز اسکنی انجام نشده. از صفحه اسکن شروع کن."
+                    onClick = {
+                        resultsList.follow = true
+                        scope.launch { resultsList.listState.scrollToItem(0) }
                     },
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = palette.muted
+                    modifier = Modifier.width(104.dp),
+                    height = 44.dp, radius = 12.dp, fontSize = 13f,
+                    shadowDepth = 3.dp, pressDepth = 2.dp
                 )
             }
-            Spacer(modifier = Modifier.height(9.dp))
-            TipsCard()
-            Spacer(modifier = Modifier.weight(1f))
-        } else {
-            if (filtered.isEmpty()) {
-                PanelCard(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        "با این فیلتر چیزی پیدا نشد؛ فیلتر را کمتر کن.",
-                        fontSize = 13.sp, fontWeight = FontWeight.Bold, color = palette.muted
-                    )
-                }
-                Spacer(modifier = Modifier.weight(1f))
-            } else {
-                LazyColumn(
-                    state = resultsList.listState,
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    items(filtered, key = { it.ip }) { result ->
-                        ResolverRow(
-                            result,
-                            onClick = {
-                                onCopyIps(listOf(result.ip), "کپی شد: ${result.ip}")
-                            },
-                            isFavorite = favorites.any { it.ip == result.ip },
-                            onToggleFavorite = onToggleFavorite,
-                            onQualityClick = onQualityClick
-                        )
-                    }
-                }
-            }
-            Spacer(modifier = Modifier.height(9.dp))
         }
+        Spacer(modifier = Modifier.height(8.dp))
 
         TactileButton(
             text = "بهترین انتخاب برای من",
@@ -2583,82 +2460,303 @@ private fun ResultsScreen(
             enabled = results.isNotEmpty()
         )
         Spacer(modifier = Modifier.height(7.dp))
+
+        // دو تریگر کنار هم؛ باز شدن یکی، دیگری را می‌بندد تا صفحه شلوغ نشود.
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             TactileButton(
-                text = if (retesting) "در حال تست…" else "تست سریع ۱۰ تای اول",
-                background = palette.softBg,
-                lip = palette.softBorder,
-                textColor = palette.softText,
-                onClick = onQuickRetest,
-                modifier = Modifier.weight(1f),
-                height = 44.dp, radius = 12.dp, fontSize = 13f,
-                shadowDepth = 3.dp, pressDepth = 2.dp,
-                enabled = results.isNotEmpty() && !retesting,
-                loading = retesting
-            )
-            TactileButton(
-                text = "اشتراک گزارش",
-                background = palette.softBg,
-                lip = palette.softBorder,
-                textColor = palette.softText,
-                onClick = onShareReport,
-                modifier = Modifier.weight(1f),
-                height = 44.dp, radius = 12.dp, fontSize = 13f,
-                shadowDepth = 3.dp, pressDepth = 2.dp,
-                enabled = results.isNotEmpty()
-            )
-        }
-        Spacer(modifier = Modifier.height(7.dp))
-        TactileButton(
-            text = "کپی بهترین‌ها (${fa(minOf(10, filtered.size))} تا)",
-            background = PrimaryBg,
-            lip = PrimaryLip,
-            onClick = {
-                onCopyIps(
-                    filtered.take(10).map { it.ip },
-                    "${fa(minOf(10, filtered.size))} ریزالور اول کپی شد"
-                )
-            },
-            modifier = Modifier.fillMaxWidth(),
-            enabled = filtered.isNotEmpty()
-        )
-        Spacer(modifier = Modifier.height(7.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            TactileButton(
-                text = "کپی همه (${fa(filtered.size)})",
-                background = palette.softBg,
-                lip = palette.softBorder,
-                textColor = palette.softText,
+                text = "فیلترها" +
+                    (if (activeFilters > 0) " (${fa(activeFilters)} فعال)" else "") +
+                    if (filtersOpen) " ▲" else " ▼",
+                background = if (filtersOpen || activeFilters > 0) PrimaryBg else palette.softBg,
+                lip = if (filtersOpen || activeFilters > 0) PrimaryLip else palette.softBorder,
+                textColor = if (filtersOpen || activeFilters > 0) Color.White else palette.softText,
                 onClick = {
-                    onCopyIps(filtered.map { it.ip }, "${fa(filtered.size)} ریزالور کپی شد")
+                    filtersOpen = !filtersOpen
+                    if (filtersOpen) toolsOpen = false
                 },
                 modifier = Modifier.weight(1f),
                 height = 44.dp, radius = 12.dp, fontSize = 13f,
                 shadowDepth = 3.dp, pressDepth = 2.dp,
-                enabled = filtered.isNotEmpty()
+                enabled = results.isNotEmpty() || favorites.isNotEmpty()
             )
             TactileButton(
-                text = "خروجی txt",
-                background = palette.softBg,
-                lip = palette.softBorder,
-                textColor = palette.softText,
-                onClick = { onExportTxt(filtered.map { it.ip }) },
+                text = "ابزارها" + if (toolsOpen) " ▲" else " ▼",
+                background = if (toolsOpen) PrimaryBg else palette.softBg,
+                lip = if (toolsOpen) PrimaryLip else palette.softBorder,
+                textColor = if (toolsOpen) Color.White else palette.softText,
+                onClick = {
+                    toolsOpen = !toolsOpen
+                    if (toolsOpen) filtersOpen = false
+                },
                 modifier = Modifier.weight(1f),
                 height = 44.dp, radius = 12.dp, fontSize = 13f,
                 shadowDepth = 3.dp, pressDepth = 2.dp,
-                enabled = filtered.isNotEmpty()
+                enabled = results.isNotEmpty() || favorites.isNotEmpty()
             )
-            TactileButton(
-                text = "اشتراک",
-                background = palette.softBg,
-                lip = palette.softBorder,
-                textColor = palette.softText,
-                onClick = { onShareText(filtered.take(50).map { it.ip }) },
+        }
+
+        AnimatedVisibility(visible = filtersOpen) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(top = 7.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(0 to "همه پینگ‌ها", 100 to "زیر ۱۰۰", 300 to "زیر ۳۰۰", 500 to "زیر ۵۰۰")
+                        .forEach { (limit, title) ->
+                            val active = pingLimit == limit
+                            TactileButton(
+                                text = title,
+                                background = if (active) PrimaryBg else palette.softBg,
+                                lip = if (active) PrimaryLip else palette.softBorder,
+                                textColor = if (active) Color.White else palette.softText,
+                                onClick = { pingLimit = limit },
+                                modifier = Modifier.width(104.dp),
+                                height = 44.dp, radius = 999.dp, fontSize = 13f,
+                                shadowDepth = 3.dp, pressDepth = 2.dp
+                            )
+                        }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("همه", "عالی", "خوب", "متوسط").forEach { quality ->
+                        val active = qualityFilter == quality
+                        TactileButton(
+                            text = quality,
+                            background = if (active) PrimaryBg else palette.softBg,
+                            lip = if (active) PrimaryLip else palette.softBorder,
+                            textColor = if (active) Color.White else palette.softText,
+                            onClick = { qualityFilter = quality },
+                            modifier = Modifier.width(76.dp),
+                            height = 44.dp, radius = 999.dp, fontSize = 13f,
+                            shadowDepth = 3.dp, pressDepth = 2.dp
+                        )
+                    }
+                    TactileButton(
+                        text = if (sortByPing) "مرتب: پینگ" else "مرتب: امتیاز",
+                        background = palette.softBg,
+                        lip = palette.softBorder,
+                        textColor = palette.softText,
+                        onClick = { sortByPing = !sortByPing },
+                        modifier = Modifier.width(116.dp),
+                        height = 44.dp, radius = 999.dp, fontSize = 13f,
+                        shadowDepth = 3.dp, pressDepth = 2.dp
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    TactileButton(
+                        text = "★ علاقه‌مندی‌ها (${fa(favorites.size)})",
+                        background = if (favoritesOnly) PrimaryBg else palette.softBg,
+                        lip = if (favoritesOnly) PrimaryLip else palette.softBorder,
+                        textColor = if (favoritesOnly) Color.White else palette.softText,
+                        onClick = { favoritesOnly = !favoritesOnly },
+                        modifier = Modifier.width(150.dp),
+                        height = 44.dp, radius = 999.dp, fontSize = 13f,
+                        shadowDepth = 3.dp, pressDepth = 2.dp
+                    )
+                    if (hasDomainResults || domainOnly) {
+                        TactileButton(
+                            text = "فقط رسیده به دامنه‌ام",
+                            background = if (domainOnly) PrimaryBg else palette.softBg,
+                            lip = if (domainOnly) PrimaryLip else palette.softBorder,
+                            textColor = if (domainOnly) Color.White else palette.softText,
+                            onClick = { domainOnly = !domainOnly },
+                            modifier = Modifier.width(160.dp),
+                            height = 44.dp, radius = 999.dp, fontSize = 13f,
+                            shadowDepth = 3.dp, pressDepth = 2.dp
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    OutlinedTextField(
+                        value = search,
+                        onValueChange = { search = it },
+                        placeholder = { Text("جست‌وجوی آی‌پی…") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = palette.ink,
+                            unfocusedTextColor = palette.ink,
+                            focusedBorderColor = PrimaryBg,
+                            unfocusedBorderColor = palette.softBorder,
+                            focusedContainerColor = palette.card,
+                            unfocusedContainerColor = palette.card,
+                            cursorColor = PrimaryBg
+                        )
+                    )
+                }
+                if (activeFilters > 0) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    TactileButton(
+                        text = "پاک کردن همه فیلترها",
+                        background = palette.softBg,
+                        lip = palette.softBorder,
+                        textColor = palette.dangerText,
+                        onClick = {
+                            pingLimit = 0
+                            qualityFilter = "همه"
+                            sortByPing = false
+                            search = ""
+                            favoritesOnly = false
+                            domainOnly = false
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        height = 44.dp, radius = 12.dp, fontSize = 13f,
+                        shadowDepth = 3.dp, pressDepth = 2.dp
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(visible = toolsOpen) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(top = 7.dp)
+            ) {
+                TactileButton(
+                    text = "کپی بهترین‌ها (${fa(minOf(10, filtered.size))} تا)",
+                    background = PrimaryBg,
+                    lip = PrimaryLip,
+                    onClick = {
+                        onCopyIps(
+                            filtered.take(10).map { it.ip },
+                            "${fa(minOf(10, filtered.size))} ریزالور اول کپی شد"
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    height = 44.dp, radius = 12.dp, fontSize = 13f,
+                    shadowDepth = 3.dp, pressDepth = 2.dp,
+                    enabled = filtered.isNotEmpty()
+                )
+                Spacer(modifier = Modifier.height(7.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TactileButton(
+                        text = "کپی همه (${fa(filtered.size)})",
+                        background = palette.softBg,
+                        lip = palette.softBorder,
+                        textColor = palette.softText,
+                        onClick = {
+                            onCopyIps(filtered.map { it.ip }, "${fa(filtered.size)} ریزالور کپی شد")
+                        },
+                        modifier = Modifier.weight(1f),
+                        height = 44.dp, radius = 12.dp, fontSize = 13f,
+                        shadowDepth = 3.dp, pressDepth = 2.dp,
+                        enabled = filtered.isNotEmpty()
+                    )
+                    TactileButton(
+                        text = "خروجی txt",
+                        background = palette.softBg,
+                        lip = palette.softBorder,
+                        textColor = palette.softText,
+                        onClick = { onExportTxt(filtered.map { it.ip }) },
+                        modifier = Modifier.weight(1f),
+                        height = 44.dp, radius = 12.dp, fontSize = 13f,
+                        shadowDepth = 3.dp, pressDepth = 2.dp,
+                        enabled = filtered.isNotEmpty()
+                    )
+                    TactileButton(
+                        text = "اشتراک",
+                        background = palette.softBg,
+                        lip = palette.softBorder,
+                        textColor = palette.softText,
+                        onClick = { onShareText(filtered.take(50).map { it.ip }) },
+                        modifier = Modifier.weight(1f),
+                        height = 44.dp, radius = 12.dp, fontSize = 13f,
+                        shadowDepth = 3.dp, pressDepth = 2.dp,
+                        enabled = filtered.isNotEmpty()
+                    )
+                }
+                Spacer(modifier = Modifier.height(7.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TactileButton(
+                        text = if (retesting) "در حال تست…" else "تست سریع ۱۰ تای اول",
+                        background = palette.softBg,
+                        lip = palette.softBorder,
+                        textColor = palette.softText,
+                        onClick = onQuickRetest,
+                        modifier = Modifier.weight(1f),
+                        height = 44.dp, radius = 12.dp, fontSize = 13f,
+                        shadowDepth = 3.dp, pressDepth = 2.dp,
+                        enabled = results.isNotEmpty() && !retesting,
+                        loading = retesting
+                    )
+                    TactileButton(
+                        text = "اشتراک گزارش",
+                        background = palette.softBg,
+                        lip = palette.softBorder,
+                        textColor = palette.softText,
+                        onClick = onShareReport,
+                        modifier = Modifier.weight(1f),
+                        height = 44.dp, radius = 12.dp, fontSize = 13f,
+                        shadowDepth = 3.dp, pressDepth = 2.dp,
+                        enabled = results.isNotEmpty()
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(9.dp))
+
+        if (baseResults.isEmpty()) {
+            PanelCard(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    if (favoritesOnly) {
+                        "هنوز علاقه‌مندی نداری؛ روی ستاره کنار هر ریزالور بزن تا اینجا بیاید."
+                    } else if (scanning) {
+                        "در حال بررسی… ریزالورهای سالم همین‌جا ظاهر می‌شوند."
+                    } else {
+                        "هنوز اسکنی انجام نشده. از صفحه اسکن شروع کن."
+                    },
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.muted
+                )
+            }
+            Spacer(modifier = Modifier.height(9.dp))
+            TipsCard()
+            Spacer(modifier = Modifier.weight(1f))
+        } else if (filtered.isEmpty()) {
+            PanelCard(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    "با این فیلتر چیزی پیدا نشد؛ از «فیلترها» کمترش کن یا پاکشان کن.",
+                    fontSize = 13.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                )
+            }
+            Spacer(modifier = Modifier.weight(1f))
+        } else {
+            LazyColumn(
+                state = resultsList.listState,
                 modifier = Modifier.weight(1f),
-                height = 44.dp, radius = 12.dp, fontSize = 13f,
-                shadowDepth = 3.dp, pressDepth = 2.dp,
-                enabled = filtered.isNotEmpty()
-            )
+                verticalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                items(filtered, key = { it.ip }) { result ->
+                    ResolverRow(
+                        result,
+                        onClick = {
+                            onCopyIps(listOf(result.ip), "کپی شد: ${result.ip}")
+                        },
+                        isFavorite = favorites.any { it.ip == result.ip },
+                        onToggleFavorite = onToggleFavorite,
+                        onQualityClick = onQualityClick
+                    )
+                }
+            }
         }
     }
 }
@@ -3080,118 +3178,122 @@ private fun SettingsScreen(
 
         Spacer(modifier = Modifier.height(9.dp))
 
+        TriggerSection(title = "وارد کردن لیست ریزالور") {
         PanelCard(modifier = Modifier.fillMaxWidth()) {
-            var importText by remember { mutableStateOf("") }
-            Column {
-                Text(
-                    "وارد کردن لیست ریزالور",
-                    fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = palette.ink
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    if (customCount > 0) {
-                        "الان لیست خودت فعال است: ${fa(customCount)} ریزالور."
-                    } else {
-                        "آی‌پی‌ها را از برنامه‌های دیگر کپی و اینجا بچسبان؛ اسکن بعدی فقط روی همان‌ها است."
-                    },
-                    fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    OutlinedTextField(
-                        value = importText,
-                        onValueChange = { importText = it },
-                        placeholder = { Text("1.1.1.1\n8.8.8.8") },
-                        modifier = Modifier.fillMaxWidth().height(84.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = palette.ink,
-                            unfocusedTextColor = palette.ink,
-                            focusedBorderColor = PrimaryBg,
-                            unfocusedBorderColor = palette.softBorder,
-                            focusedContainerColor = palette.card,
-                            unfocusedContainerColor = palette.card,
-                            cursorColor = PrimaryBg
+                    var importText by remember { mutableStateOf("") }
+                    Column {
+                        Text(
+                            "وارد کردن لیست ریزالور",
+                            fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = palette.ink
                         )
-                    )
-                }
-                Spacer(modifier = Modifier.height(7.dp))
-                TactileButton(
-                    text = "وارد کردن از فایل txt",
-                    background = palette.softBg,
-                    lip = palette.softBorder,
-                    textColor = palette.softText,
-                    onClick = onImportFile,
-                    modifier = Modifier.fillMaxWidth(),
-                    height = 44.dp, radius = 12.dp, fontSize = 13f,
-                    shadowDepth = 3.dp, pressDepth = 2.dp
-                )
-                Spacer(modifier = Modifier.height(7.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TactileButton(
-                        text = "وارد کردن",
-                        background = PrimaryBg,
-                        lip = PrimaryLip,
-                        onClick = {
-                            onImportCustom(importText)
-                            importText = ""
-                        },
-                        modifier = Modifier.weight(1f),
-                        height = 44.dp, radius = 12.dp, fontSize = 13f,
-                        shadowDepth = 3.dp, pressDepth = 2.dp,
-                        enabled = importText.isNotBlank()
-                    )
-                    if (customCount > 0) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            if (customCount > 0) {
+                                "الان لیست خودت فعال است: ${fa(customCount)} ریزالور."
+                            } else {
+                                "آی‌پی‌ها را از برنامه‌های دیگر کپی و اینجا بچسبان؛ اسکن بعدی فقط روی همان‌ها است."
+                            },
+                            fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            OutlinedTextField(
+                                value = importText,
+                                onValueChange = { importText = it },
+                                placeholder = { Text("1.1.1.1\n8.8.8.8") },
+                                modifier = Modifier.fillMaxWidth().height(84.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = palette.ink,
+                                    unfocusedTextColor = palette.ink,
+                                    focusedBorderColor = PrimaryBg,
+                                    unfocusedBorderColor = palette.softBorder,
+                                    focusedContainerColor = palette.card,
+                                    unfocusedContainerColor = palette.card,
+                                    cursorColor = PrimaryBg
+                                )
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(7.dp))
                         TactileButton(
-                            text = "پاک کردن لیست من",
+                            text = "وارد کردن از فایل txt",
                             background = palette.softBg,
                             lip = palette.softBorder,
-                            textColor = palette.dangerText,
-                            onClick = onClearCustom,
-                            modifier = Modifier.weight(1f),
+                            textColor = palette.softText,
+                            onClick = onImportFile,
+                            modifier = Modifier.fillMaxWidth(),
                             height = 44.dp, radius = 12.dp, fontSize = 13f,
                             shadowDepth = 3.dp, pressDepth = 2.dp
                         )
+                        Spacer(modifier = Modifier.height(7.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TactileButton(
+                                text = "وارد کردن",
+                                background = PrimaryBg,
+                                lip = PrimaryLip,
+                                onClick = {
+                                    onImportCustom(importText)
+                                    importText = ""
+                                },
+                                modifier = Modifier.weight(1f),
+                                height = 44.dp, radius = 12.dp, fontSize = 13f,
+                                shadowDepth = 3.dp, pressDepth = 2.dp,
+                                enabled = importText.isNotBlank()
+                            )
+                            if (customCount > 0) {
+                                TactileButton(
+                                    text = "پاک کردن لیست من",
+                                    background = palette.softBg,
+                                    lip = palette.softBorder,
+                                    textColor = palette.dangerText,
+                                    onClick = onClearCustom,
+                                    modifier = Modifier.weight(1f),
+                                    height = 44.dp, radius = 12.dp, fontSize = 13f,
+                                    shadowDepth = 3.dp, pressDepth = 2.dp
+                                )
+                            }
+                        }
                     }
                 }
-            }
         }
 
         Spacer(modifier = Modifier.height(9.dp))
+        TriggerSection(title = "پشتیبان تاریخچه و علاقه‌مندی‌ها") {
         PanelCard(modifier = Modifier.fillMaxWidth()) {
-            Column {
-                Text(
-                    "پشتیبان تاریخچه و علاقه‌مندی‌ها",
-                    fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = palette.ink
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    "یک فایل پشتیبان بگیر و نگه دار؛ با همان فایل همه‌چیز برمی‌گردد.",
-                    fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
-                )
-                Spacer(modifier = Modifier.height(7.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TactileButton(
-                        text = "گرفتن پشتیبان",
-                        background = PrimaryBg,
-                        lip = PrimaryLip,
-                        onClick = onBackupExport,
-                        modifier = Modifier.weight(1f),
-                        height = 44.dp, radius = 12.dp, fontSize = 13f,
-                        shadowDepth = 3.dp, pressDepth = 2.dp
-                    )
-                    TactileButton(
-                        text = "برگرداندن پشتیبان",
-                        background = palette.softBg,
-                        lip = palette.softBorder,
-                        textColor = palette.softText,
-                        onClick = onBackupImport,
-                        modifier = Modifier.weight(1f),
-                        height = 44.dp, radius = 12.dp, fontSize = 13f,
-                        shadowDepth = 3.dp, pressDepth = 2.dp
-                    )
+                    Column {
+                        Text(
+                            "پشتیبان تاریخچه و علاقه‌مندی‌ها",
+                            fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = palette.ink
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            "یک فایل پشتیبان بگیر و نگه دار؛ با همان فایل همه‌چیز برمی‌گردد.",
+                            fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
+                        )
+                        Spacer(modifier = Modifier.height(7.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TactileButton(
+                                text = "گرفتن پشتیبان",
+                                background = PrimaryBg,
+                                lip = PrimaryLip,
+                                onClick = onBackupExport,
+                                modifier = Modifier.weight(1f),
+                                height = 44.dp, radius = 12.dp, fontSize = 13f,
+                                shadowDepth = 3.dp, pressDepth = 2.dp
+                            )
+                            TactileButton(
+                                text = "برگرداندن پشتیبان",
+                                background = palette.softBg,
+                                lip = palette.softBorder,
+                                textColor = palette.softText,
+                                onClick = onBackupImport,
+                                modifier = Modifier.weight(1f),
+                                height = 44.dp, radius = 12.dp, fontSize = 13f,
+                                shadowDepth = 3.dp, pressDepth = 2.dp
+                            )
+                        }
+                    }
                 }
-            }
         }
         Spacer(modifier = Modifier.height(9.dp))
         TipsCard()
