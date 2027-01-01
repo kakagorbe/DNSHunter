@@ -3829,28 +3829,21 @@ private fun ScanScreen(
                         icon = "domain"
                     ) {
                         PanelCard(modifier = Modifier.fillMaxWidth()) {
-                            Column {
-                                Text(
-                                    "نشانی \u2066DNS\u2069 فعلی گوشی: " +
-                                        if (check.currentDns.isEmpty()) {
-                                            "خوانده نشد"
-                                        } else {
-                                            check.currentDns.joinToString(" · ") { ltrText(it) }
-                                        } +
-                                        "\nیعنی گوشی الان برای پیدا کردن نشانی سایت‌ها از این‌ها می‌پرسد.",
-                                    fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
-                                )
-                                if (check.pingMs >= 0) {
-                                    Text(
-                                        "سرعت جواب یک \u2066DNS\u2069 معروف: ${fa(check.pingMs)} میلی‌ثانیه؛ عدد کمتر یعنی سریع‌تر.",
-                                        fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
-                                    )
-                                }
-                                Text(
-                                    "• راه اصلی اسکن (\u2066UDP ۵۳\u2069) برای پیدا کردن ریزالور و تونل لازم است؛ اگر باز باشد یعنی اسکن راه دارد.\n• راه دوم (\u2066TCP ۵۳\u2069) اگر بسته باشد، به‌تنهایی مشکلی نیست و اسکن را خراب نمی‌کند.\n• جواب جعلی یعنی شبکه برای یک نشانیِ وجودنداشته، جواب ساختگی داده است؛ اگر مشکوک باشد، به نتیجه‌ها کمتر اعتماد کن.",
-                                    fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted
-                                )
-                            }
+                            Text(
+                                buildString {
+                                    appendLine("• \u2066UDP\u2069 پورت ۵۳: " + if (check.udp53Ok) "باز است؛ یعنی اسکن ریزالورها روی این شبکه کار می‌کند ✓" else "بسته است یا جواب نمی‌دهد؛ پیدا کردن ریزالور سخت می‌شود ⚠")
+                                    appendLine("• \u2066TCP\u2069 پورت ۵۳: " + if (check.tcp53Ok) "باز است" else "بسته است؛ اشکالی ندارد، برای اسکن لازم نیست")
+                                    appendLine("• هایجک: " + when (check.hijackState) {
+                                        "clean" -> "دیده نشد؛ برای دامنه ناموجود جواب جعلی برنگشت ✓"
+                                        "suspicious" -> "مشکوک است؛ برای دامنه ناموجود جواب جعلی برگشت، به نتیجه‌ها کمتر اعتماد کن ⚠"
+                                        else -> "معلوم نشد؛ این بخش جواب قطعی نداد"
+                                    })
+                                    appendLine("• \u2066DNS\u2069 فعلی گوشی: " + if (check.currentDns.isEmpty()) "خوانده نشد" else check.currentDns.joinToString(" · ") { ltrText(it) })
+                                    if (check.pingMs >= 0) appendLine("• پینگ \u2066DNS\u2069 معروف: ${fa(check.pingMs)} میلی‌ثانیه؛ عدد کمتر یعنی سریع‌تر")
+                                    append("برای نتیجه درست‌تر، \u2066VPN\u2069 را خاموش کن.")
+                                },
+                                fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.muted, lineHeight = 17.sp
+                            )
                         }
                     }
                 }
