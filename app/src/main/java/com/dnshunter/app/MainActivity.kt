@@ -1412,7 +1412,7 @@ private fun DnsHunterApp(
     var showGuide by remember { mutableStateOf(!Store.loadGuideSeen(context)) }
     var showSplash by remember { mutableStateOf(true) }
     LaunchedEffect(Unit) {
-        delay(1200)
+        delay(2100)
         showSplash = false
     }
     var quickMode by remember { mutableStateOf(Store.loadQuickMode(context)) }
