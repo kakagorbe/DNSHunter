@@ -127,10 +127,14 @@ object DnsScanner {
     private const val TYPE_SOA = 6
     private const val TYPE_NULL = 10
     private const val TYPE_TXT = 16
+    private const val TYPE_CNAME = 5
     private const val TYPE_OPT = 41
     private const val CLASS_IN = 1
     private const val RCODE_NOERROR = 0
     private const val RCODE_NXDOMAIN = 3
+    private const val RCODE_FORMERR = 1
+    private const val RCODE_SERVFAIL = 2
+    private const val RCODE_REFUSED = 5
 
     /** فایل لیست به‌روزشده از اینترنت؛ اگر باشد جای لیست داخلی را می‌گیرد. */
     fun updatedListFile(context: Context): java.io.File =
@@ -1130,9 +1134,12 @@ object DnsScanner {
         if (shouldStop()) return null
         val hijacked = nx != null && nx.rcode == RCODE_NOERROR && (nx.hasA || nx.hasCname)
         if (hijacked) return null
+        // NXDOMAIN یا جواب خالی (NODATA) هر دو یعنی جواب جعلی نداده؛
+        // بعضی ریزالورهای سالم برای نام ناموجود خالی برمی‌گردانند.
         val nxdomainOk = record(
             nx,
-            nx != null && nx.rcode == RCODE_NXDOMAIN && !nx.hasA && !nx.hasCname && !nx.truncated
+            nx != null && !nx.truncated && !nx.hasA && !nx.hasCname &&
+                (nx.rcode == RCODE_NXDOMAIN || nx.rcode == RCODE_NOERROR)
         )
 
         // ۲) EDNS در دو اندازه؛ پاسخ بزرگ برای تونل لازم است.
@@ -1143,7 +1150,7 @@ object DnsScanner {
         if (shouldStop()) return null
         val edns1232Ok = record(
             edns,
-            edns != null && edns.rcode == RCODE_NOERROR && edns.hasA && edns.hasOpt && !edns.truncated
+            edns != null && edns.rcode == RCODE_NOERROR && edns.hasA && edns.optSize >= 512 && !edns.truncated
         )
         val ednsLarge = retryQuery(
             ip, TEST_DOMAIN, TYPE_TXT, 2048,
@@ -1152,7 +1159,7 @@ object DnsScanner {
         if (shouldStop()) return null
         val edns2048Ok = record(
             ednsLarge,
-            ednsLarge != null && ednsLarge.rcode == RCODE_NOERROR && ednsLarge.optSize >= EDNS_SIZE && !ednsLarge.truncated
+            ednsLarge != null && ednsLarge.rcode == RCODE_NOERROR && ednsLarge.optSize >= 512 && !ednsLarge.truncated
         )
         val ednsOk = edns1232Ok || edns2048Ok
 
@@ -1166,7 +1173,8 @@ object DnsScanner {
         if (longNameTxt != null && longNameTxt.rcode == RCODE_NOERROR && (longNameTxt.hasA || longNameTxt.hasCname)) return null
         val longTxtOk = record(
             longNameTxt,
-            longNameTxt != null && !longNameTxt.truncated && longNameTxt.rcode == RCODE_NXDOMAIN
+            longNameTxt != null && !longNameTxt.truncated &&
+                (longNameTxt.rcode == RCODE_NXDOMAIN || longNameTxt.rcode == RCODE_NOERROR)
         )
         val longLabel2 = encodedLabel("$nonce-long-$ip", 45)
         val longNameNull = retryQuery(
@@ -1177,7 +1185,8 @@ object DnsScanner {
         if (longNameNull != null && longNameNull.rcode == RCODE_NOERROR && (longNameNull.hasA || longNameNull.hasCname)) return null
         val longNullOk = record(
             longNameNull,
-            longNameNull != null && !longNameNull.truncated && longNameNull.rcode == RCODE_NXDOMAIN
+            longNameNull != null && !longNameNull.truncated &&
+                (longNameNull.rcode == RCODE_NXDOMAIN || longNameNull.rcode == RCODE_NOERROR)
         )
         val longNameOk = longTxtOk || longNullOk
 
@@ -1224,7 +1233,7 @@ object DnsScanner {
         val strictTotal = strictChecks.size
 
         // ۶) تست وابسته به دامنه تونل؛ پینگ عمومی برای DNSTT/Soar کافی نیست.
-        val probe = domainProbe(ip, domain, nonce, activeSockets, cancelled, finishAtStage)
+        val probe = domainProbe(ip, domain, nonce, activeSockets, cancelled, finishAtStage, nxdomainOk)
         if (shouldStop()) return null
 
         val genericScore = scoreOf(medianPing, nxdomainOk, ednsOk, longNameOk, txtOk, stableOk, lossPercent, jitterMs)
@@ -1239,7 +1248,7 @@ object DnsScanner {
         if (!nxdomainOk) score = minOf(score, 49)
         if (!stableOk) score = minOf(score, 64)
         if (!longNameOk || !txtOk) score = minOf(score, 74)
-        if (!probe.confirmed && probe.passed > 0) score = minOf(score, 59)
+        if (!probe.confirmed && probe.passed > 0) score = minOf(score, 69)
         return ResolverResult(
             ip = ip,
             pingMs = medianPing,
@@ -1280,10 +1289,10 @@ object DnsScanner {
         }
     }
 
-    private fun encodedName(domain: String, seed: String): String {
-        // سه برچسب متوسط؛ نام خیلی بلند را خیلی از ریزالورها و فیلترهای
-        // مسیر بی‌صدا می‌اندازند، پس مجموع رمزگذاری‌شده حدود ۸۴ حرف است.
-        val room = (250 - domain.length).coerceIn(12, 84)
+    private fun encodedName(domain: String, seed: String, wanted: Int = 84): String {
+        // سه برچسب؛ نام خیلی بلند را خیلی از ریزالورها و فیلترهای مسیر
+        // بی‌صدا می‌اندازند، پس طول‌ها از کوتاه تا حدود ۸۴ حرف می‌روند.
+        val room = minOf(wanted, 250 - domain.length).coerceIn(12, 84)
         val first = room / 3
         val second = room / 3
         val third = room - first - second
@@ -1308,11 +1317,12 @@ object DnsScanner {
         nonce: String,
         activeSockets: MutableSet<DatagramSocket>,
         cancelled: AtomicBoolean,
-        finishAtStage: AtomicInteger = AtomicInteger(0)
+        finishAtStage: AtomicInteger = AtomicInteger(0),
+        cleanResolver: Boolean = false
     ): DomainProbe {
         domainProbeSemaphore.acquire()
         try {
-            return domainProbeInner(ip, domain, nonce, activeSockets, cancelled, finishAtStage)
+            return domainProbeInner(ip, domain, nonce, activeSockets, cancelled, finishAtStage, cleanResolver)
         } finally {
             domainProbeSemaphore.release()
         }
@@ -1324,7 +1334,8 @@ object DnsScanner {
         nonce: String,
         activeSockets: MutableSet<DatagramSocket>,
         cancelled: AtomicBoolean,
-        finishAtStage: AtomicInteger = AtomicInteger(0)
+        finishAtStage: AtomicInteger = AtomicInteger(0),
+        cleanResolver: Boolean = false
     ): DomainProbe {
         fun shouldStop() = cancelled.get() || finishAtStage.get() == 2
         val pings = mutableListOf<Long>()
@@ -1332,16 +1343,31 @@ object DnsScanner {
 
         fun ask(name: String, type: Int, edns: Int?): DnsResponse? {
             if (shouldStop()) return null
+            val finishing = finishAtStage.get() != 0
             var response = query(
                 ip, name, type, edns,
-                if (finishAtStage.get() != 0) 900 else 2500,
-                activeSockets, cancelled
+                if (finishing) 900 else 3000,
+                activeSockets, cancelled,
+                nxdomainGraceMs = if (finishing) 0 else 700
             )
+            // ریزالوری که EDNS را نمی‌فهمد FORMERR می‌دهد؛ بدون EDNS
+            // دوباره می‌پرسیم، مثل خود کلاینت‌های تونل.
+            if (response?.rcode == RCODE_FORMERR && edns != null && !shouldStop()) {
+                response = query(
+                    ip, name, type, null,
+                    if (finishing) 900 else 2500,
+                    activeSockets, cancelled,
+                    nxdomainGraceMs = if (finishing) 0 else 700
+                ) ?: response
+            }
             // یک تلاش دوم برای گم‌شدن اتفاقی پکت؛ بقیه اسکنرها هم دوباره
             // تلاش می‌کنند و یک تایم‌اوت نباید ریزالور سالم را رد کند.
-            if (response == null && !shouldStop() && finishAtStage.get() == 0) {
+            if (response == null && !shouldStop() && !finishing) {
                 Thread.sleep(120)
-                response = query(ip, name, type, edns, 1500, activeSockets, cancelled)
+                response = query(
+                    ip, name, type, edns, 1800, activeSockets, cancelled,
+                    nxdomainGraceMs = 700
+                )
             }
             if (response != null && !response.truncated) pings.add(response.pingMs)
             return response
@@ -1357,6 +1383,7 @@ object DnsScanner {
         var strong = 0
         var zone = 0
         var reachable = 0
+        var partial = 0
         var forged = 0
 
         fun judge(response: DnsResponse?, type: Int, apex: Boolean) {
@@ -1364,48 +1391,68 @@ object DnsScanner {
             // جواب بریده‌شده (TC) هم یعنی مسیر دامنه رسیده و جواب بزرگ بوده؛
             // قبلاً همین‌ها دور ریخته می‌شدند و شمارش صفر می‌ماند.
             if (response.truncated) { reachable++; return }
-            // SERVFAIL/REFUSED یعنی ریزالور تلاش کرده ولی به زون نرسیده؛
-            // تأیید نیست و در شمارش نمی‌آید.
+            // SERVFAIL/REFUSED یعنی ریزالور تا زون رفته ولی سرور تونل به
+            // نام بدون دست‌دادن جواب نداده یا رد کرده؛ تأیید نیست، ولی
+            // نشانه تلاش واقعی است و در رتبه اثر کوچک دارد.
+            if (response.rcode == RCODE_SERVFAIL || response.rcode == RCODE_REFUSED) {
+                partial++; return
+            }
             if (response.rcode != RCODE_NOERROR && response.rcode != RCODE_NXDOMAIN) return
             val fromZone = ownerCoversDomain(response.soaOwner, domain) ||
                 ownerCoversDomain(response.nsOwner, domain)
-            val fake = response.rcode == RCODE_NOERROR &&
-                (response.hasA || response.hasCname) && !fromZone
-            if (fake) { forged++; return }
+            // جواب A/CNAME به پرسش TXT/NULL تزریق/جعل است. ولی جواب A به
+            // پرسش A و CNAME به پرسش CNAME برای MasterDNS/StormDNS/
+            // CottenDNS رکورد واقعی تونل است، اگر ریزالور در تست عمومی
+            // هایجک‌کننده شناخته نشده باشد.
+            val mismatched = response.rcode == RCODE_NOERROR && !fromZone &&
+                ((type != TYPE_A && type != TYPE_CNAME && (response.hasA || response.hasCname)) ||
+                    (!cleanResolver && (response.hasA || response.hasCname)))
+            if (mismatched) { forged++; return }
             reachable++
             val realRecord = when {
                 apex && type == TYPE_NS -> response.hasNs && ownerCoversDomain(response.nsOwner, domain)
-                apex && type == TYPE_SOA -> response.hasSoa && ownerCoversDomain(response.soaOwner, domain)
                 type == TYPE_TXT -> response.hasTxt
                 type == TYPE_NULL -> response.hasNull
+                type == TYPE_A -> response.hasA && cleanResolver
+                type == TYPE_CNAME -> response.hasCname && cleanResolver
                 else -> false
             }
             if (realRecord) strong++
             else if (fromZone) zone++
         }
 
+        // ترکیب همه پروتکل‌ها، نه فقط یک شکل: TXT هسته DNSTT/VayDNS/
+        // Soar/Slipstream/NetMod و MasterDNS است، NULL برای DNSTT و
+        // MasterDNS، و A/CNAME برای StormDNS/CottenDNS/WhiteDNS.
+        // روی خود دامنه (apex) فقط یک NS می‌پرسیم؛ بیشتر سرورهای تونل
+        // به apex جواب نمی‌دهند و قبلاً همین سه پرسش apex سقف شمارش را
+        // آن‌قدر پایین می‌آورد که همه ۰ از ۱۰ می‌شدند.
         judge(ask(domain, TYPE_NS, EDNS_SIZE), TYPE_NS, apex = true)
-        judge(ask(domain, TYPE_SOA, EDNS_SIZE), TYPE_SOA, apex = true)
-        judge(ask(domain, TYPE_TXT, EDNS_SIZE), TYPE_TXT, apex = true)
-        // بیشتر TXT و A مثل ترافیک واقعی تونل؛ NULL و EDNS بزرگ را خیلی
-        // از ریزالورها می‌اندازند و فقط یک NULL برای سنجش می‌ماند.
         listOf(
-            Triple("$nonce-a-$ip", TYPE_TXT, EDNS_SIZE),
-            Triple("$nonce-b-$ip", TYPE_TXT, 512),
-            Triple("$nonce-c-$ip", TYPE_A, EDNS_SIZE),
-            Triple("$nonce-d-$ip", TYPE_TXT, EDNS_SIZE),
-            Triple("$nonce-e-$ip", TYPE_NULL, EDNS_SIZE),
-            Triple("$nonce-f-$ip", TYPE_A, 512),
-            Triple("$nonce-g-$ip", TYPE_TXT, EDNS_SIZE)
-        ).forEach { (seed, type, edns) ->
-            judge(ask(encodedName(domain, seed), type, edns), type, apex = false)
+            Triple("$nonce-a-$ip", TYPE_TXT, EDNS_SIZE) to 48,
+            Triple("$nonce-b-$ip", TYPE_TXT, 512) to 24,
+            Triple("$nonce-c-$ip", TYPE_NULL, EDNS_SIZE) to 48,
+            Triple("$nonce-d-$ip", TYPE_A, EDNS_SIZE) to 48,
+            Triple("$nonce-e-$ip", TYPE_TXT, EDNS_SIZE) to 84,
+            Triple("$nonce-f-$ip", TYPE_CNAME, EDNS_SIZE) to 48,
+            Triple("$nonce-g-$ip", TYPE_NULL, 512) to 24,
+            Triple("$nonce-h-$ip", TYPE_A, 512) to 24,
+            Triple("$nonce-i-$ip", TYPE_TXT, null) to 36
+        ).forEach { (probeSpec, length) ->
+            val (seed, type, edns) = probeSpec
+            judge(ask(encodedName(domain, seed, length), type, edns), type, apex = false)
         }
 
         val passed = reachable
-        val confirmed = forged <= 1 &&
-            (reachable >= 6 || (reachable >= 5 && (strong >= 1 || zone >= 2)))
+        // تأیید مسیر، نه دست‌دادن: رسیدن بیشتر پرسش‌ها، یا رسیدن کمتر
+        // همراه شاهد واقعی. سرور تونل به نام تصادفی بدون کلید معمولاً
+        // NXDOMAIN/خالی می‌دهد، پس حد قبلی (۶ از ۱۰ با سه پرسش apex)
+        // ریزالورهای واقعاً وصل‌شونده را هم رد می‌کرد.
+        val confirmed = forged < reachable && forged <= 2 &&
+            (reachable >= 5 || strong >= 3 ||
+                (reachable >= 4 && (strong >= 1 || zone >= 1)))
         val medianPing = if (pings.isEmpty()) -1L else pings.sorted()[pings.size / 2]
-        var score = reachable * 4 + minOf(strong, 4) * 8 + minOf(zone, 4) * 4
+        var score = reachable * 4 + minOf(strong, 4) * 8 + minOf(zone, 4) * 4 + minOf(partial, 4)
         score += when {
             medianPing in 0..80 -> 12
             medianPing in 81..200 -> 9
@@ -1512,7 +1559,8 @@ object DnsScanner {
         ednsSize: Int?,
         timeoutMs: Int,
         activeSockets: MutableSet<DatagramSocket>,
-        cancelled: AtomicBoolean
+        cancelled: AtomicBoolean,
+        nxdomainGraceMs: Int = 0
     ): DnsResponse? {
         if (cancelled.get()) return null
         val id = java.security.SecureRandom().nextInt(65536)
@@ -1527,21 +1575,38 @@ object DnsScanner {
             socket.connect(address, 53)
             val startedAt = System.nanoTime()
             socket.send(DatagramPacket(queryBytes, queryBytes.size, address, 53))
-            val deadlineMs = System.nanoTime() / 1_000_000 + timeoutMs
+            var deadlineMs = System.nanoTime() / 1_000_000 + timeoutMs
+            var nxdomainAnswer: DnsResponse? = null
             while (true) {
                 val remaining = (deadlineMs - System.nanoTime() / 1_000_000).toInt()
-                if (remaining <= 0) return null
+                if (remaining <= 0) return nxdomainAnswer
                 socket.soTimeout = remaining
                 val buffer = ByteArray(8192)
                 val receivePacket = DatagramPacket(buffer, buffer.size)
                 try {
                     socket.receive(receivePacket)
                 } catch (e: SocketTimeoutException) {
-                    return null
+                    return nxdomainAnswer
                 }
                 val pingMs = (System.nanoTime() - startedAt) / 1_000_000
                 val parsed = parseResponse(buffer, receivePacket.length, id, domain, qtype, ednsSize)
-                if (parsed != null) return parsed.copy(pingMs = pingMs)
+                if (parsed != null) {
+                    // NXDOMAIN تزریقی وسط مسیر شناخته‌شده است؛ کلاینت‌های
+                    // واقعی نادیده‌اش می‌گیرند و منتظر جواب اصلی می‌مانند.
+                    // کمی صبر می‌کنیم؛ اگر جواب دیگری نیامد همان NXDOMAIN
+                    // جواب سرور حساب می‌شود.
+                    if (parsed.rcode == RCODE_NXDOMAIN && nxdomainGraceMs > 0 &&
+                        nxdomainAnswer == null
+                    ) {
+                        nxdomainAnswer = parsed.copy(pingMs = pingMs)
+                        deadlineMs = minOf(
+                            deadlineMs,
+                            System.nanoTime() / 1_000_000 + nxdomainGraceMs
+                        )
+                    } else {
+                        return parsed.copy(pingMs = pingMs)
+                    }
+                }
             }
             @Suppress("UNREACHABLE_CODE")
             null
@@ -1648,7 +1713,9 @@ object DnsScanner {
         val answerCount = u16(data, 6)
         val authorityCount = u16(data, 8)
         val additionalCount = u16(data, 10)
-        if (questionCount != 1) return null
+        // جواب خطا (SERVFAIL/REFUSED/FORMERR) گاهی بدون سؤال برمی‌گردد؛
+        // شناسه و سوکت متصل هنوز آن را به همین پرسش وصل می‌کند.
+        if (questionCount > 1 || (questionCount == 0 && rcode == RCODE_NOERROR)) return null
 
         // سؤال داخل جواب باید همان سؤال ما باشد.
         var offset = 12
@@ -1753,7 +1820,7 @@ object DnsScanner {
             }
         }
 
-        if (offset != length) return null
+        if (offset > length) return null
         return DnsResponse(
             pingMs = 0,
             rcode = rcode,
